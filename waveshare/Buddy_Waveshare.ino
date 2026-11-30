@@ -38,7 +38,8 @@
 #include <time.h>
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
-static const int FW_VERSIE = 130;   // v130: afslag-balkje liep niet mee op de kaart (afstand werd alleen in het gezicht-scherm uitgerekend); aankomsttijd in het midden
+static const int FW_VERSIE = 131;   // v131: kaart blijft open tijdens navigatie, aankomst-show, vertraging naast aankomsttijd, open bruggen op de rijbalk, geluid hing niet meer vast
+//   // v130: afslag-balkje liep niet mee op de kaart (afstand werd alleen in het gezicht-scherm uitgerekend); aankomsttijd in het midden
 //   // v129: afslag-balkje kleiner, rijstroken groter, aankomsttijd groot bovenin
 //   // v128 ook: 15 nieuwe stilstaan-trucjes (plantje, tekenen, puzzel, lezen, workout, nacht, ochtendkoffie, paraplu, weekoverzicht, pronken, briefje, samen-verjaardag, bellen prikken, vissen, steen-papier-schaar)
 //   // v128: zelf kiezen of Buddy+ hoedjes opzet (alles / alleen feestdagen / nooit)
@@ -1226,6 +1227,7 @@ static uint8_t *rtFile = nullptr;   // v81: 1 = dit stukje route ligt in een fil
 struct BlItem { char s; int16_t a, b; }; static BlItem blItems[20]; static volatile int blN = 0; static int blLang = 0; static uint32_t blT = 0; static int blKlaar = -1;   // v116: blKlaar = hoeveel van de hele route al gereden (promille), -1 = onbekend   // v84: de boog (wat komt eraan)
 static int tjAvg = 0, tjLim = 0, tjRest = 0; static float tjFrac = 0; static uint32_t tjT = 0;   // v84: trajectcontrole van de app
 static char nvBaan[14] = ""; static int nvAfrit = 0; static uint32_t goedZoT = 0;   // v115: rijstroken (+ = goede baan; L l S r R U), afrit op de rotonde, duim na een afslag
+static int nvVert = 0; static uint32_t akTot = 0; static int akMin = 0, akVerschil = 0;   // v131: vertraging (min) en aankomst-show
 static char nvNaam[26] = "", nvEta[6] = ""; static int nvRest = -1; static uint32_t nvT = 0;   // v85: straat van de volgende afslag, resterende afstand (100 m) en aankomsttijd
 static bool blLijn(); static void tekenLijn(float x0, float x1, float y);   // v116
 struct Maat { char n[12]; float lat, lon; }; static Maat maten[6]; static int matenN = 0; static uint32_t matenT = 0, raketTot = 0;   // v119: groepsmaatjes live en raketten
@@ -1287,12 +1289,13 @@ static void parsePhone(char *line) {
     blN = n; blT = millis(); return; }
   if (pinOk && !strncmp(line, "TJ:", 3)) {   // v84: TJ:<gem>|<limiet>|<rest in 100 m>|<voortgang promille> of TJ:X
     if (line[3] == 'X') { tjT = 0; return; } char *q; tjAvg = strtol(line + 3, &q, 10); if (*q == '|') tjLim = strtol(q + 1, &q, 10); if (*q == '|') tjRest = strtol(q + 1, &q, 10); if (*q == '|') tjFrac = strtol(q + 1, &q, 10) / 1000.f; tjT = millis(); return; }
+  if (pinOk && !strncmp(line, "AK:", 3)) { akMin = atoi(line + 3); const char *q = strchr(line, '|'); akVerschil = q ? atoi(q + 1) : 0; akTot = millis() + 7000; playGeluid(GL_PODIUM); logRegel("aangekomen: %d min, %+d", akMin, akVerschil); return; }   // v131: aankomst-show
   if (pinOk && !strncmp(line, "NV:", 3)) {   // v85: NV:<straat>|<rest in 100 m>|<HH:MM> of NV:X
     if (line[3] == 'X' && !line[4]) { nvT = 0; nvNaam[0] = 0; return; }
     char *q = strchr(line + 3, '|'); if (q) *q = 0; strncpy(nvNaam, line + 3, sizeof nvNaam - 1); nvNaam[sizeof nvNaam - 1] = 0;
     nvBaan[0] = 0; nvAfrit = 0;
     if (q) { char *e; nvRest = strtol(q + 1, &e, 10); if (*e == '|') { strncpy(nvEta, e + 1, 5); nvEta[5] = 0;
-        char *b = strchr(e + 1, '|'); if (b) { char *c = strchr(b + 1, '|'); if (c) { *c = 0; nvAfrit = atoi(c + 1); } strncpy(nvBaan, b + 1, sizeof nvBaan - 1); nvBaan[sizeof nvBaan - 1] = 0; } } } nvT = millis(); return; }
+        char *b = strchr(e + 1, '|'); if (b) { char *c = strchr(b + 1, '|'); if (c) { *c = 0; nvAfrit = atoi(c + 1); char *d = strchr(c + 1, '|'); nvVert = d ? atoi(d + 1) : 0; } else nvVert = 0; strncpy(nvBaan, b + 1, sizeof nvBaan - 1); nvBaan[sizeof nvBaan - 1] = 0; } } } nvT = millis(); return; }
   if (pinOk && !strncmp(line, "ST:", 3)) {   // v85: ST:B, ST:P|lat,lon,c;..., ST:E
     if (!stA) { stA = (StapPt *)ps_malloc(80 * sizeof(StapPt)); stB = (StapPt *)ps_malloc(80 * sizeof(StapPt)); } if (!stA || !stB) return;
     StapPt *doel = (stappen == stA) ? stB : stA; const char *a = line + 3;
@@ -3384,6 +3387,7 @@ static bool kaartNu() {
   if (!gpsFix) return false;
   uint32_t nu = millis(); static uint32_t houdTot = 0, laatsteOpen = 0;
   if ((int32_t)(kaartGezichtTot - nu) > 0) return false;   // net weggetikt
+  if (eNavC) return true;   // v131: tijdens navigatie blijft de kaart gewoon open (gezichtje zit linksonder); tik = 1 min het gezicht
   if (eNavC && strchr("LRlrOUA", eNavC) && eNavD > 0 && eNavD < 150) houdTot = nu + 12000;   // v104: open tot 12 s na de afslag (eerst ging hij dicht zodra de app naar de volgende afslag sprong)
   if (!laatsteOpen) laatsteOpen = nu;
   if (eNavC && spdNow() > 20 && nu - laatsteOpen > 240000 && (int32_t)(houdTot - nu) <= 0) houdTot = nu + 10000;   // v104: tussendoor elke 4 min even laten zien waar je bent
@@ -3445,6 +3449,13 @@ static void kaartOvergang(float p, float hg) {
       float o = p * 240; showRect(0, o, 240, 240 - o + 1, BG); if (o < 236) { for (int k = 0; k < 4; k++) line(0, o + k, 240, o + k, EYE, 1); for (int w = 0; w < 6; w++) line(30 + w * 36, o, 24 + w * 36, o + 14, EYE, 2); } } break;
   }
 }
+static void drawAankomst() {   // v131: finishvlag over het hele scherm, rittijd en hoe het ging t.o.v. de planning
+  boxAdd(0, 0, 240, 240); float tt = 7 - (int32_t)(akTot - millis()) / 1000.f; int sz = 20;
+  for (int r = 0; r < 12; r++) for (int c = 0; c < 12; c++) { float g = sinf(tt * 4 + c * .5f) * 4; showRect(c * sz, r * sz + g, sz, sz + 1, ((r + c) & 1) ? 0x0000 : 0xFFFF); }
+  roundRect(30, 70, 180, 100, 20, 0x0000); frame->drawRoundRect(X(30), Y(70), S(180), S(100), S(20), 0xFFE0);
+  showTekst("JE BENT ER!", 120, 82, 2, 0xFFE0); char b[24]; snprintf(b, sizeof b, "%d MIN", akMin); showTekst(b, 120, 108, 3, 0xFFFF);
+  if (akVerschil <= -1) snprintf(b, sizeof b, "%d MIN EERDER!", -akVerschil); else if (akVerschil >= 1) snprintf(b, sizeof b, "%d MIN LATER", akVerschil); else snprintf(b, sizeof b, "PRECIES OP TIJD");
+  showTekst(b, 120, 144, 1, akVerschil <= 0 ? 0x07E0 : 0xFD20); }
 static void drawKaart() {
   boxAdd(0, 0, 240, 240); circle(120, 120, 119, 0x0861);
   const float CX = 120, CY = 152; float lat = gpsLat, lon = gpsLon, hd = gpsKoers * 0.0174533f;
@@ -3540,6 +3551,7 @@ static void drawKaart() {
         int Le = strlen(nvEta), Lk = strlen(km); float we = Le * 18, wk = Lk * 6, w = 16 + we + 8, x0 = 120 - w / 2, ty = 32; roundRect(x0, ty - 3, w, 28, 12, 0x0000); roundRect(120 - wk / 2 - 4, ty + 24, wk + 8, 12, 6, 0x0000);   // v130: netjes in het midden
         for (int r2 = 0; r2 < 3; r2++) for (int c2 = 0; c2 < 3; c2++) showRect(x0 + 6 + c2 * 3, ty + 5 + r2 * 3, 3, 3, ((r2 + c2) & 1) ? 0x0000 : 0xFFFF);
         frame->setTextColor(0xFFFF); frame->setTextSize(3); frame->setCursor(X(x0 + 18), Y(ty)); frame->print(nvEta);
+        if (nvVert >= 2 || nvVert <= -2) { char vt[8]; snprintf(vt, sizeof vt, "%+d", nvVert); int Lv = strlen(vt); roundRect(x0 + w + 2, ty + 1, Lv * 12 + 8, 20, 8, nvVert > 0 ? 0xC000 : 0x0400); frame->setTextColor(0xFFFF); frame->setTextSize(2); frame->setCursor(X(x0 + w + 6), Y(ty + 4)); frame->print(vt); }   // v131: later (rood) of eerder (groen) dan bij vertrek
         frame->setTextColor(0xBDF7); frame->setTextSize(1); frame->setCursor(X(120 - wk / 2), Y(ty + 26)); frame->print(km); (void)rt; } } }
   if ((int32_t)(goedZoT - millis()) > 0) { roundRect(78, 92, 84, 24, 12, 0x0B0A); frame->setTextColor(0xFFFF); frame->setTextSize(2); frame->setCursor(X(120) - 42, Y(97)); frame->print("GOED ZO"); }   // v115: na een afslag
   uint32_t ov = millis() - kaartOvergangT;   // v77: overgang: twee handjes trekken het gezicht open
@@ -3559,7 +3571,7 @@ static void tekenLijn(float, float, float) {   // v117: boog langs de bovenrand 
     boog(pk + L * it.a / 1000.f, pk + L * it.b / 1000.f, 4.5f, kl); }
   float x, y;
   for (int i = 0; i < blN; i++) { const BlItem &it = blItems[i]; if (it.b >= 0) continue; pt(pk + L * it.a / 1000.f, x, y);
-    if (it.s == 'b') { circle(x, y, 3.5f, 0xF800); circle(x, y, 2, 0xFFFF); } else { circle(x, y, 3.5f, 0xFFFF); circle(x, y, 2.4f, it.s == 'm' ? 0xFD20 : 0xF800); } }
+    if (it.s == 'g') { circle(x, y, 4, 0xB81F); circle(x, y, 2, 0xFFFF); } else if (it.s == 'b') { circle(x, y, 3.5f, 0xF800); circle(x, y, 2, 0xFFFF); } else { circle(x, y, 3.5f, 0xFFFF); circle(x, y, 2.4f, it.s == 'm' ? 0xFD20 : 0xF800); } }
   pt(1, x, y); circle(x, y, 3, 0xFFFF);           // bestemming
   pt(pk, x, y); circle(x, y, 5.5f, 0xFFFF); circle(x, y, 4, 0xF800);   // jij: rood puntje
 }
@@ -3598,7 +3610,7 @@ static void drawRand(bool kaart) {
     for (int i = 0; i < blN; i++) { const BlItem &it = blItems[i]; if (it.b >= 0) { uint16_t kl = it.s == 'f' ? 0xF800 : it.s == 'x' ? 0x8000 : it.s == 't' ? 0xB81F : 0xFD20; boogStuk(pk + L * it.a / 1000.f, pk + L * it.b / 1000.f, R, W, kl); } }
     for (int i = 0; i < blN; i++) { const BlItem &it = blItems[i]; if (it.b >= 0) continue;
       float a = A0 + (A1 - A0) * (pk + L * it.a / 1000.f), x = 120 + cosf(a) * R, y = 120 + sinf(a) * R;
-      if (it.s == 'b') { circle(x, y, 5, 0xF800); circle(x, y, 3.2f, 0xFFFF); } else { circle(x, y, 5, 0xFFFF); circle(x, y, 3.6f, it.s == 'm' ? 0xFD20 : 0xF800); } }
+      if (it.s == 'g') { circle(x, y, 6, 0xB81F); roundRect(x - 4, y - 1, 8, 3, 1, 0xFFFF); } else if (it.s == 'b') { circle(x, y, 5, 0xF800); circle(x, y, 3.2f, 0xFFFF); } else {   // v131: g = brug open (paars) circle(x, y, 5, 0xFFFF); circle(x, y, 3.6f, it.s == 'm' ? 0xFD20 : 0xF800); } }
     float a = A1, x = 120 + cosf(a) * R, y = 120 + sinf(a) * R; circle(x, y, 4, 0xFFFF);   // eind (bestemming / 10 km)
     char kt[8]; if (blLang >= 100) snprintf(kt, sizeof kt, "%d", blLang / 10); else snprintf(kt, sizeof kt, "%d,%d", blLang / 10, blLang % 10);
     frame->setTextColor(0xBDF7, BG); frame->setTextSize(1); frame->setCursor(X(x - 16), Y(y - 14)); frame->print(kt);
@@ -3654,6 +3666,7 @@ void drawFace(){
  if (menuOpen) { drawMenu(); return; }
  if (venster) { drawVenster(); return; }   // v30: venster ligt over alles heen
  if (spel) { drawSpel(); return; }   // v93
+ if ((int32_t)(akTot - millis()) > 0) { drawAankomst(); return; }   // v131
  if ((int32_t)(zoekTot - millis()) > 0) {   // v42: zoek mijn Buddy
    boxAdd(0, 0, 240, 240); bool aan = (millis() / 350) % 2; circle(120, 120, 118, aan ? 0xFFE0 : 0xF800); circle(120, 120, 96, BG);
    frame->setTextColor(0xFFFF); frame->setTextSize(4); frame->setCursor(X(120) - 60, Y(120) - 16); frame->print("HIER!"); return; }
@@ -4221,7 +4234,7 @@ void playMoodSound(int m) {
     case ALERT:     j->notes[0]={880,90}; j->notes[1]={1047,90}; j->count=2; break;
     default: delete j; return;
   }
-  audioBusy = true;
+  audioBusy = true; audioBusyT = millis();   // v131: tijd zetten, anders dacht de vangnet-check dat het geluid al 12 s vasthing
   if (xTaskCreatePinnedToCore(soundTask, "BuddySound", 4096, j, 1, nullptr, 1) != pdPASS) {
     audioBusy = false; delete j;
   }
