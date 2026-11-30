@@ -38,7 +38,8 @@
 #include <time.h>
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
-static const int FW_VERSIE = 129;   // v129: afslag-balkje kleiner, rijstroken groter, aankomsttijd groot bovenin
+static const int FW_VERSIE = 130;   // v130: afslag-balkje liep niet mee op de kaart (afstand werd alleen in het gezicht-scherm uitgerekend); aankomsttijd in het midden
+//   // v129: afslag-balkje kleiner, rijstroken groter, aankomsttijd groot bovenin
 //   // v128 ook: 15 nieuwe stilstaan-trucjes (plantje, tekenen, puzzel, lezen, workout, nacht, ochtendkoffie, paraplu, weekoverzicht, pronken, briefje, samen-verjaardag, bellen prikken, vissen, steen-papier-schaar)
 //   // v128: zelf kiezen of Buddy+ hoedjes opzet (alles / alleen feestdagen / nooit)
 //   // v127 ook: 12 nieuwe trucjes (stoplicht-duel, filekampioen, rood tellen, Sint-schoen, beslagen ruit, ademwolkjes, ijspegels, kerstlampjes, waakhond, droomwolkje, collega zwaaien, vuurwerk om 12 uur)
@@ -3536,10 +3537,10 @@ static void drawKaart() {
     if (nvRest >= 0) { char rt[20]; if (nvRest >= 100) snprintf(rt, sizeof rt, "%d km %s", nvRest / 10, nvEta); else snprintf(rt, sizeof rt, "%d,%d km %s", nvRest / 10, nvRest % 10, nvEta);
       if (false && blLijn()) tekenLijn(0, 0, 0);   // v127: niet meer bovenin, alles in de balk rechts   // v117: de route als boog langs de bovenrand, het puntje loopt mee (zoals de Tesla)
       { char km[10]; if (nvRest >= 100) snprintf(km, sizeof km, "%d km", nvRest / 10); else snprintf(km, sizeof km, "%d,%d km", nvRest / 10, nvRest % 10);   // v129: aankomsttijd GROOT, km klein ernaast
-        int Le = strlen(nvEta), Lk = strlen(km); float we = Le * 18, wk = Lk * 6, w = 16 + we + 8, x0 = 112 - w / 2, ty = 32; roundRect(x0, ty - 3, w, 28, 12, 0x0000); roundRect(112 - wk / 2 - 4, ty + 24, wk + 8, 12, 6, 0x0000);   // links van het eind van de rijbalk
+        int Le = strlen(nvEta), Lk = strlen(km); float we = Le * 18, wk = Lk * 6, w = 16 + we + 8, x0 = 120 - w / 2, ty = 32; roundRect(x0, ty - 3, w, 28, 12, 0x0000); roundRect(120 - wk / 2 - 4, ty + 24, wk + 8, 12, 6, 0x0000);   // v130: netjes in het midden
         for (int r2 = 0; r2 < 3; r2++) for (int c2 = 0; c2 < 3; c2++) showRect(x0 + 6 + c2 * 3, ty + 5 + r2 * 3, 3, 3, ((r2 + c2) & 1) ? 0x0000 : 0xFFFF);
         frame->setTextColor(0xFFFF); frame->setTextSize(3); frame->setCursor(X(x0 + 18), Y(ty)); frame->print(nvEta);
-        frame->setTextColor(0xBDF7); frame->setTextSize(1); frame->setCursor(X(112 - wk / 2), Y(ty + 26)); frame->print(km); (void)rt; } } }
+        frame->setTextColor(0xBDF7); frame->setTextSize(1); frame->setCursor(X(120 - wk / 2), Y(ty + 26)); frame->print(km); (void)rt; } } }
   if ((int32_t)(goedZoT - millis()) > 0) { roundRect(78, 92, 84, 24, 12, 0x0B0A); frame->setTextColor(0xFFFF); frame->setTextSize(2); frame->setCursor(X(120) - 42, Y(97)); frame->print("GOED ZO"); }   // v115: na een afslag
   uint32_t ov = millis() - kaartOvergangT;   // v77: overgang: twee handjes trekken het gezicht open
   if (kaartOvergangT && ov < 1500) { float t = ov / 1500.f; kaartOvergang(t < .3f ? 0 : powf((t - .3f) / .7f, 1.6f), t < .3f ? t / .3f : 1); }
@@ -3723,7 +3724,7 @@ void drawFace(){
  // Originele Buddy-rij-HUD: rond maximumsnelheidsbord links, eigen snelheid rechts.
  // Zelfde principe/positie als speedDraw() in de webapp; bij geen bekende limiet tonen we '?'.
  bool fixNow = gpsFix && (millis()-gpsLastFixMs)<5000;
- bool tel = phoneFresh(); eigenNav(); afslagGehaald();
+ bool tel = phoneFresh();   // v130: eigenNav/afslagGehaald draaien nu in loop(), ook als de kaart open staat
  int ownSpeed = fixNow ? (int)lroundf(gpsSpeedKmh) : (tel ? phone.v : -1);
  int limit = (tel && phone.lim > 0) ? phone.lim : ((wegLimiet > 0 && millis() - wegLimT < 6000) ? wegLimiet : ((gpsNearestCameraM >= 0 && gpsNearestCameraM <= 600) ? gpsCameraLimit : 0));
  bordBron = (tel && phone.lim > 0) ? 1 : (wegLimiet > 0 && millis() - wegLimT < 6000) ? 2 : (limit > 0 ? 3 : 0);   // v67: 1 telefoon, 2 eigen kaart, 3 flitser
@@ -4417,6 +4418,7 @@ static void koppelHerstel() {
 }
 void loop(){
  handleTouch();
+ { static uint32_t navT = 0; if (millis() - navT > 200) { navT = millis(); eigenNav(); afslagGehaald(); } }   // v130: altijd, ook op de kaart (daar bleef het balkje op 140 m hangen)
  koppelHerstel();
  {
    static uint32_t logStatusMs = 0; static bool hadFix = false; static int fpsLog = 0;

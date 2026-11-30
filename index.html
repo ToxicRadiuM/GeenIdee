@@ -1933,9 +1933,10 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     var telt = ritAfsluiten(60); if (telt && lastPos) parkeer(lastPos.lat, lastPos.lon); lg('rit vanzelf afgesloten (' + reden + ')');
   }
   /* v220: niet meteen afsluiten (stoplicht + even andere app of Buddy+ kort weg = geen einde rit). Na 90 s nog eens kijken: staat hij dan nog steeds stil en is het nog steeds zo? Dan pas klaar. */
+  var ritCheckBezig = {};
   function ritAutoKlaarLater(reden, nogSteeds) {
-    if (!S.live || !S.trip) return; lg('rit: ' + reden + ', over 90 s kijken of je echt gestopt bent');
-    setTimeout(function () { var ja = false; try { ja = nogSteeds(); } catch (e) {} if (ja) ritAutoKlaar(reden, 90); else lg('rit loopt door (' + reden + ' was maar even)'); }, 90000);
+    if (!S.live || !S.trip || ritCheckBezig[reden]) return; ritCheckBezig[reden] = 1; lg('rit: ' + reden + ', over 90 s kijken of je echt gestopt bent');
+    setTimeout(function () { ritCheckBezig[reden] = 0; var ja = false; try { ja = nogSteeds(); } catch (e) {} if (ja) ritAutoKlaar(reden, 90); else lg('rit loopt door (' + reden + ' was maar even)'); }, 90000);
   }
   window.__ritAutoKlaar = function (reden, minStil, nogSteeds) { ritAutoKlaarLater(reden, nogSteeds || function () { return true; }); };
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') ritAutoKlaarLater('app dicht', function () { return document.hidden; }); });
@@ -5620,7 +5621,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     if (logs.length > 500) logs.splice(0, logs.length - 500);
     if (Date.now() - logSave > 4000) { logSave = Date.now(); try { localStorage.setItem(LOGKEY, JSON.stringify(logs)); } catch (e) {} }
   }
-  var VERSION = 'v224';
+  var VERSION = 'v225';
   $('verTxt').textContent = 'Buddy ' + VERSION;
   lg('start ' + VERSION);
   function sampleLog(acc) {
@@ -7686,8 +7687,8 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     if (live.ws || !grp || !pbase() || Date.now() - live.fout < 30000) return; var u = liveUrl(); if (!u) return; var ws;
     try { ws = new WebSocket(u + '?g=' + encodeURIComponent(grp.toLowerCase()) + '&van=' + encodeURIComponent(mijnId) + '&n=' + encodeURIComponent(myWho() || '') + '&a=' + encodeURIComponent(mijnAuto() || '')); } catch (e) { live.fout = Date.now(); return; }
     live.ws = ws;
-    ws.onopen = function () { live.open = true; lg('live: verbonden'); };
-    ws.onclose = function () { if (live.open) lg('live: verbinding weg'); else { live.fout = Date.now(); if (!live.foutGemeld) { live.foutGemeld = 1; lg('live: verbinden lukte even niet (netwerk), over 30 s opnieuw'); } } live.ws = null; live.open = false; window.__live = {}; };
+    ws.onopen = function () { live.open = true; live.openT = Date.now(); if (!live.okGemeld || Date.now() - live.okGemeld > 600e3) { live.okGemeld = Date.now(); lg('live: verbonden'); } };
+    ws.onclose = function (ev) { if (ev && ev.reason === 'vervangen') { live.fout = Date.now() + 270e3; if (!live.dubbelGemeld) { live.dubbelGemeld = 1; lg('live: dezelfde Buddy is ergens anders ook open (tweede app/tabblad?), deze wacht 5 min'); } } else if (live.open) { if (Date.now() - (live.openT || 0) < 15000) { live.fout = Date.now(); lg('live: verbinding weg, over 30 s opnieuw'); } else lg('live: verbinding weg'); } else {   /* v225: niet meer elke seconde verbinden/verbreken */ live.fout = Date.now(); if (!live.foutGemeld) { live.foutGemeld = 1; lg('live: verbinden lukte even niet (netwerk), over 30 s opnieuw'); } } live.ws = null; live.open = false; window.__live = {}; };
     ws.onerror = function () {};
     ws.onmessage = function (e) { var m; try { m = JSON.parse(e.data); } catch (x) { return; }
       if (m.t === 'p' && m.van) { var nieuw = !window.__live[m.van]; window.__live[m.van] = { van: m.van, n: m.n, a: m.a, lat: m.lat, lon: m.lon, hd: m.hd, v: m.v, dk: m.dk || '', eta: +m.eta || 0, rx: Date.now() };
@@ -9836,6 +9837,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
   /* ---------- v193: changelog onder Meer ---------- */
   (function () {
     var LOG = [
+      ['v225', '29 nov', ['Live-verbinding sprong elke seconde aan/uit als Buddy op twee plekken open stond (bijv. app + tabblad met hetzelfde account); nu wacht de tweede netjes', 'Rit-check bij wegvallen van Buddy+ draait nog maar 1x tegelijk (logboek liep vol)', 'Buddy+ (v130): het groene afslag-balkje liep niet mee zolang de kaart open stond (bleef op 140 m hangen); nu wel. Aankomsttijd netjes in het midden']],
       ['v224', '26 nov', ['Buddy+-tab opgeruimd: alle instellingen staan nu bovenaan onder ⚙️ Instellingen, daarna Spelen, Gezondheid, en de oude wifi/hotspot-uitleg ingeklapt onderaan', 'Geen internet? De app vraagt de groepsberichten dan niet meer elke 6 s, maar wacht steeds iets langer (tot 2 min)', 'Buddy+ (v129): aankomsttijd groot bovenin, afslag-balkje kleiner, rijstroken groter, en het afslag-balkje blijft niet meer hangen (Buddy+ rekent de afstand nu zelf uit, ook als de app op de achtergrond staat)']],
       ['v223', '26 nov', ['Routekeuze: altijd 2 routes zonder pontje (over de snelweg/brug) en 2 met pontje, file of niet. Bij elke route zie je hoeveel minuten langer hij is dan de snelste']],
       ['v222', '26 nov', ['Buddy+ (v128): 15 nieuwe dingen als hij stilstaat: plantje dat groeit als je hem aait, tekenen, puzzelen, lezen met brilletje, workout, slaapmuts en kaarsje na 23 uur, ochtendkoffie, paraplu als er regen komt, weekoverzicht op vrijdag, kroontje als je stijgt in de groep, briefje als iemand zwaaide, samen-verjaardag elke maand, en 3 spelletjes om te tikken: bellen prikken, vissen en steen-papier-schaar']],
