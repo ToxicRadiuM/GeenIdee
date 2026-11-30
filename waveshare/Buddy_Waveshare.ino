@@ -3610,7 +3610,7 @@ static void drawRand(bool kaart) {
     for (int i = 0; i < blN; i++) { const BlItem &it = blItems[i]; if (it.b >= 0) { uint16_t kl = it.s == 'f' ? 0xF800 : it.s == 'x' ? 0x8000 : it.s == 't' ? 0xB81F : 0xFD20; boogStuk(pk + L * it.a / 1000.f, pk + L * it.b / 1000.f, R, W, kl); } }
     for (int i = 0; i < blN; i++) { const BlItem &it = blItems[i]; if (it.b >= 0) continue;
       float a = A0 + (A1 - A0) * (pk + L * it.a / 1000.f), x = 120 + cosf(a) * R, y = 120 + sinf(a) * R;
-      if (it.s == 'g') { circle(x, y, 6, 0xB81F); roundRect(x - 4, y - 1, 8, 3, 1, 0xFFFF); } else if (it.s == 'b') { circle(x, y, 5, 0xF800); circle(x, y, 3.2f, 0xFFFF); } else {   // v131: g = brug open (paars) circle(x, y, 5, 0xFFFF); circle(x, y, 3.6f, it.s == 'm' ? 0xFD20 : 0xF800); } }
+      if (it.s == 'g') { circle(x, y, 6, 0xB81F); roundRect(x - 4, y - 1, 8, 3, 1, 0xFFFF); } else if (it.s == 'b') { circle(x, y, 5, 0xF800); circle(x, y, 3.2f, 0xFFFF); } else { /* v131: g = brug open (paars) */ circle(x, y, 5, 0xFFFF); circle(x, y, 3.6f, it.s == 'm' ? 0xFD20 : 0xF800); } }
     float a = A1, x = 120 + cosf(a) * R, y = 120 + sinf(a) * R; circle(x, y, 4, 0xFFFF);   // eind (bestemming / 10 km)
     char kt[8]; if (blLang >= 100) snprintf(kt, sizeof kt, "%d", blLang / 10); else snprintf(kt, sizeof kt, "%d,%d", blLang / 10, blLang % 10);
     frame->setTextColor(0xBDF7, BG); frame->setTextSize(1); frame->setCursor(X(x - 16), Y(y - 14)); frame->print(kt);
