@@ -38,7 +38,8 @@
 #include <time.h>
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
-static const int FW_VERSIE = 131;   // v131: kaart blijft open tijdens navigatie, aankomst-show, vertraging naast aankomsttijd, open bruggen op de rijbalk, geluid hing niet meer vast
+static const int FW_VERSIE = 132;   // v132: aankomsttijd echt gecentreerd en groter, vlag weg, klok onder de snelheid
+//   // v131: kaart blijft open tijdens navigatie, aankomst-show, vertraging naast aankomsttijd, open bruggen op de rijbalk, geluid hing niet meer vast
 //   // v130: afslag-balkje liep niet mee op de kaart (afstand werd alleen in het gezicht-scherm uitgerekend); aankomsttijd in het midden
 //   // v129: afslag-balkje kleiner, rijstroken groter, aankomsttijd groot bovenin
 //   // v128 ook: 15 nieuwe stilstaan-trucjes (plantje, tekenen, puzzel, lezen, workout, nacht, ochtendkoffie, paraplu, weekoverzicht, pronken, briefje, samen-verjaardag, bellen prikken, vissen, steen-papier-schaar)
@@ -3548,11 +3549,13 @@ static void drawKaart() {
     if (nvRest >= 0) { char rt[20]; if (nvRest >= 100) snprintf(rt, sizeof rt, "%d km %s", nvRest / 10, nvEta); else snprintf(rt, sizeof rt, "%d,%d km %s", nvRest / 10, nvRest % 10, nvEta);
       if (false && blLijn()) tekenLijn(0, 0, 0);   // v127: niet meer bovenin, alles in de balk rechts   // v117: de route als boog langs de bovenrand, het puntje loopt mee (zoals de Tesla)
       { char km[10]; if (nvRest >= 100) snprintf(km, sizeof km, "%d km", nvRest / 10); else snprintf(km, sizeof km, "%d,%d km", nvRest / 10, nvRest % 10);   // v129: aankomsttijd GROOT, km klein ernaast
-        int Le = strlen(nvEta), Lk = strlen(km); float we = Le * 18, wk = Lk * 6, w = 16 + we + 8, x0 = 120 - w / 2, ty = 32; roundRect(x0, ty - 3, w, 28, 12, 0x0000); roundRect(120 - wk / 2 - 4, ty + 24, wk + 8, 12, 6, 0x0000);   // v130: netjes in het midden
-        for (int r2 = 0; r2 < 3; r2++) for (int c2 = 0; c2 < 3; c2++) showRect(x0 + 6 + c2 * 3, ty + 5 + r2 * 3, 3, 3, ((r2 + c2) & 1) ? 0x0000 : 0xFFFF);
-        frame->setTextColor(0xFFFF); frame->setTextSize(3); frame->setCursor(X(x0 + 18), Y(ty)); frame->print(nvEta);
-        if (nvVert >= 2 || nvVert <= -2) { char vt[8]; snprintf(vt, sizeof vt, "%+d", nvVert); int Lv = strlen(vt); roundRect(x0 + w + 2, ty + 1, Lv * 12 + 8, 20, 8, nvVert > 0 ? 0xC000 : 0x0400); frame->setTextColor(0xFFFF); frame->setTextSize(2); frame->setCursor(X(x0 + w + 6), Y(ty + 4)); frame->print(vt); }   // v131: later (rood) of eerder (groen) dan bij vertrek
-        frame->setTextColor(0xBDF7); frame->setTextSize(1); frame->setCursor(X(120 - wk / 2), Y(ty + 26)); frame->print(km); (void)rt; } } }
+        float k = (X(200) - X(80)) / 120.f; int Le = strlen(nvEta), Lk = strlen(km);   // v132: breedtes in echte schermpixels (tekst schaalt niet mee), dus nu echt gecentreerd en geen vlag
+        float we = Le * 6 * 4 / k, wk = Lk * 6 * 2 / k, ty = 30, w = we + 14; roundRect(120 - w / 2, ty - 3, w, 34, 12, 0x0000);
+        frame->setTextColor(0xFFFF); frame->setTextSize(4); frame->setCursor(X(120) - Le * 12, Y(ty)); frame->print(nvEta);
+        if (nvVert >= 2 || nvVert <= -2) { char vt[8]; snprintf(vt, sizeof vt, "%+d", nvVert); int Lv = strlen(vt); float wv = Lv * 12 / k + 8; roundRect(120 + w / 2 + 3, ty + 4, wv, 20, 8, nvVert > 0 ? 0xC000 : 0x0400); frame->setTextColor(0xFFFF); frame->setTextSize(2); frame->setCursor(X(120 + w / 2 + 7), Y(ty + 7)); frame->print(vt); }   // v131: later (rood) of eerder (groen)
+        roundRect(120 - wk / 2 - 5, ty + 32, wk + 10, 16, 8, 0x0000); frame->setTextColor(0xBDF7); frame->setTextSize(2); frame->setCursor(X(120) - Lk * 6, Y(ty + 34)); frame->print(km); (void)rt; } } }
+  if (klokOk()) { int hh, mm; lokaleTijd(hh, mm); char kt[6]; snprintf(kt, sizeof kt, "%02d:%02d", hh, mm); float k = (X(200) - X(80)) / 120.f, wk = 5 * 12 / k;   // v132: klok onder je snelheid
+    roundRect(188 - wk / 2 - 5, 150, wk + 10, 18, 8, 0x0000); frame->setTextColor(0xFFFF); frame->setTextSize(2); frame->setCursor(X(188) - 30, Y(152)); frame->print(kt); }
   if ((int32_t)(goedZoT - millis()) > 0) { roundRect(78, 92, 84, 24, 12, 0x0B0A); frame->setTextColor(0xFFFF); frame->setTextSize(2); frame->setCursor(X(120) - 42, Y(97)); frame->print("GOED ZO"); }   // v115: na een afslag
   uint32_t ov = millis() - kaartOvergangT;   // v77: overgang: twee handjes trekken het gezicht open
   if (kaartOvergangT && ov < 1500) { float t = ov / 1500.f; kaartOvergang(t < .3f ? 0 : powf((t - .3f) / .7f, 1.6f), t < .3f ? t / .3f : 1); }
