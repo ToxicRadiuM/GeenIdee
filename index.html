@@ -3697,7 +3697,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     var bb = (lat - dLa).toFixed(5) + ',' + (lon - dLo).toFixed(5) + ',' + (lat + dLa).toFixed(5) + ',' + (lon + dLo).toFixed(5);
     return '[out:json][timeout:25];node["highway"="speed_camera"](' + bb + ')->.c;node["enforcement"="maxspeed"](' + bb + ')->.e;rel["type"="enforcement"]["enforcement"~"^(maxspeed|average_speed)$"](' + bb + ')->.r;node(r.r)->.m;(.c;.e;.m;.r;);out body;';
   }
-  var OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'], opGood = 0, opLast = '', camBack = 15, camTry = 0;
+  var OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'], opGood = 0, opLast = '', camBack = 15, camTry = 0;
   function hostOf(u) { return u.replace(/^https:\/\/([^\/]+).*/, '$1'); }
   function fetchOverpass(q, ms) {
     ms = ms || 25000;
@@ -4880,7 +4880,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     var rh = navRoute.rh, br = function (n) { return rh == null ? '' : '&bearings=' + rh + ',35' + new Array(n).join(';') + '&radiuses=40' + new Array(n).join(';unlimited'); };
     var pad = van.lon.toFixed(5) + ',' + van.lat.toFixed(5) + ';' + naar.lon.toFixed(5) + ',' + naar.lat.toFixed(5), qa = qs + '&alternatives=3' + br(2), uit = [];
     var BRUG = [[51.9077, 4.5384], [51.9186, 4.5861], [51.9935, 5.0936], [51.9620, 5.2300], [51.8197, 4.9690], [51.8100, 4.6510], [51.8836, 4.6230], [51.9550, 5.3920]], rec = gdist(van.lat, van.lon, naar.lat, naar.lon);
-    var kand = BRUG.map(function (b) { return { b: b, d: gdist(van.lat, van.lon, b[0], b[1]) + gdist(b[0], b[1], naar.lat, naar.lon) }; }).filter(function (x) { return x.d < rec * 1.8 + 15000; }).sort(function (a, b) { return a.d - b.d; }).slice(0, 3);
+    var kand = BRUG.map(function (b) { return { b: b, d: gdist(van.lat, van.lon, b[0], b[1]) + gdist(b[0], b[1], naar.lat, naar.lon) }; }).filter(function (x) { return x.d < rec * 1.8 + 15000; }).sort(function (a, b) { return a.d - b.d; }).slice(0, 5);   /* v229: 5 bruggen proberen (A2 bij Vianen viel vaak net af) */
     var vragen = [navGet('/route/' + pad + qa, 'https://router.project-osrm.org/route/v1/driving/' + pad + qa).then(function (j) { return (j && j.routes || []).map(function (rt) { return { rt: rt, via: null }; }); }).catch(function () { return []; })];
     kand.forEach(function (x) { var p = van.lon.toFixed(5) + ',' + van.lat.toFixed(5) + ';' + x.b[1].toFixed(4) + ',' + x.b[0].toFixed(4) + ';' + naar.lon.toFixed(5) + ',' + naar.lat.toFixed(5);
       vragen.push(fetch('https://router.project-osrm.org/route/v1/driving/' + p + qs + br(3)).then(function (r) { return r.json(); }).then(function (k) { return k && k.routes && k.routes[0] ? [{ rt: k.routes[0], via: x.b }] : []; }).catch(function () { return []; })); });
@@ -4889,9 +4889,11 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
       /* v223: altijd 2 routes zonder pontje (snelweg/brug) en 2 met pontje, file of niet. Per groep liever zonder afrit-rotonde-oprit-lusje, maar nooit een groep leeg laten */
       var groep = function (l) { var g = l.filter(function (c) { return !heeftLus(c.rt); }); return g.concat(l.filter(function (c) { return heeftLus(c.rt); })); };
       var droog = groep(uit.filter(function (c) { return !heeftPont(c.rt); })), nat = groep(uit.filter(function (c) { return heeftPont(c.rt); }));
-      var nD = Math.min(2, droog.length), nN = Math.min(2, nat.length); if (nD < 2) nN = Math.min(4 - nD, nat.length); if (nN < 2) nD = Math.min(4 - nN, droog.length);
+      /* v229: pontje-routes alleen als het pontje sneller is dan de snelste route zonder pontje (zoals naar huis), en nooit meer dan 2. De rest: snelweg/brug */
+      var pontSneller = nat.length && (!droog.length || nat[0].rt.duration < droog[0].rt.duration - 15 * 60);   /* v229: pontje alleen als het minstens 15 min scheelt */
+      var nN = pontSneller ? Math.min(1, nat.length) : (droog.length ? 0 : Math.min(1, nat.length)), nD = Math.min(4 - nN, droog.length);   /* v229: hooguit 1 pontje */
       lg('route: ' + nD + ' zonder pontje + ' + nN + ' met pontje (van ' + droog.length + ' + ' + nat.length + ')');
-      uit = droog.slice(0, nD).concat(nat.slice(0, nN)).sort(function (a, b) { return a.rt.duration - b.rt.duration; });
+      uit = droog.slice(0, nD).concat(nat.slice(0, nN));   /* v229: pontjes altijd als laatste in de lijst */
       /* v221: pontjes vermijden? Dan EERST de routes zonder pontje houden, pas daarna de 4 beste pakken. Anders vielen de (iets langzamere) brugroutes eraf en bleven alleen pontjes over */
       return uit.slice(0, 4); });
   }
@@ -5622,7 +5624,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     if (logs.length > 500) logs.splice(0, logs.length - 500);
     if (Date.now() - logSave > 4000) { logSave = Date.now(); try { localStorage.setItem(LOGKEY, JSON.stringify(logs)); } catch (e) {} }
   }
-  var VERSION = 'v228';
+  var VERSION = 'v229';
   $('verTxt').textContent = 'Buddy ' + VERSION;
   lg('start ' + VERSION);
   function sampleLog(acc) {
@@ -7872,7 +7874,9 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     tel(w ? 'duelWin' : 'duelVerlies'); var m = (w ? '🏆 Gewonnen! ' : '😤 Verloren… ') + 'Jij ' + f(race.mijn) + ' s, ' + race.n + ' ' + f(race.ander) + ' s.'; setEv(w ? 'excited' : 'sad', 5, m); say(w ? 'Gewonnen!' : 'Verloren!'); toast(m); lg('start-duel: ' + m); race.fase = 'af'; race = null; }
   var mtLeeg = true;
   function maatjesNaarScherm() {   /* v192: maatjes ook op Buddy+ */
-    var L = window.__live || {}, ks = Object.keys(L).slice(0, 6); if (!ks.length && mtLeeg) return;
+    var L = {}, LV = window.__live || {}, B = window.__buren; Object.keys(LV).forEach(function (k) { L[k] = LV[k]; });
+    if (B && Date.now() - B.t < 120e3) (B.l || []).forEach(function (x) { if (!L[x.van] && isFinite(x.lat) && isFinite(x.lon)) L[x.van] = { n: x.n, lat: x.lat, lon: x.lon, v: x.v || 0, hd: x.hd || 0, rx: B.t - (x.oud || 0) }; });   /* v229: ook maatjes uit de groepslijst (binnen 5 km), niet alleen live */
+    var ks = Object.keys(L).slice(0, 6); if (!ks.length && mtLeeg) return;
     var r = 'MT:' + ks.map(function (k) { var x = L[k], n = String(x.n || 'Maatje').replace(/[^A-Za-z0-9 \-]/g, '').slice(0, 11) || 'Maatje';
       var dt = Math.min(10, (Date.now() - x.rx) / 1000), sp = (x.v || 0) / 3.6 * dt, hd = (x.hd || 0) * Math.PI / 180;
       return n + ',' + (x.lat + Math.cos(hd) * sp / 110540).toFixed(5) + ',' + (x.lon + Math.sin(hd) * sp / (111320 * Math.cos(x.lat * Math.PI / 180))).toFixed(5); }).join(';');
@@ -9844,6 +9848,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
   /* ---------- v193: changelog onder Meer ---------- */
   (function () {
     var LOG = [
+      ['v229', '3 dec', ['Je autootje rijdt tijdens navigatie netjes op de blauwe lijn', 'Autootjes van de groep glijden vloeiend in plaats van te schokken', 'Overpass-server maps.mail.ru eruit (faalde vrijwel altijd)', 'Buddy+ ziet nu ook groepsmaatjes binnen 5 km (niet alleen die live verbonden zijn)', 'Naamkaartje van een collega zweeft niet meer weg van zijn auto', 'Buddy+ (v135): rode file-balk met afstand en minuten ook op de kaart, bovenop alles', 'Routekeuze: eerst de routes over de snelweg (nu ook vaker via de A2); een pontje alleen als het minstens 15 minuten sneller is, en dan als laatste optie (hooguit 1)', 'Buddy+ (v134): als de wifi geen internet geeft gaat alles meteen via de telefoon (eerst 15 s wachten per keer, en dan vaak mislukt)']],
       ['v228', '1 dec', ['Buddy+ (v133): kaart werkt meteen na het aanzetten van de route (ook vóór de eerste afslag), en een update via de telefoon geeft niet meer op als de app even op de achtergrond staat']],
       ['v227', '30 nov', ['Buddy+ (v132): aankomsttijd groot en echt in het midden bovenin (vlaggetje en zwarte balk weg), km eronder, en een klok onder je snelheid']],
       ['v226', '30 nov', ['Berichten naar Buddy+ gaan niet meer verloren als de verbinding even bezig is (wachtrij)', 'Open bruggen op je route staan als paars bolletje op de rijbalk (app en Buddy+)', 'Buddy+ (v131): kaart blijft open zolang je navigeert (tik = 1 min het gezicht), finish-show bij aankomst met rittijd en hoeveel eerder/later dan gepland, rood +5 naast de aankomsttijd als je door file later bent, geluid hing niet meer vast']],
@@ -12009,7 +12014,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
       var zicht = map && mk && st.aan && document.body.classList.contains('car'), weg = {};
       if (zicht) { var ik = mk.getLngLat(), W = map.getContainer().clientWidth, H = map.getContainer().clientHeight, mb = map.getBearing();
         lijst.forEach(function (b) {
-          var dt = Math.min(60, ((Date.now() - (b.rx || 0)) + (b.oud || 0)) / 1000), sp = (b.v || 0) / 3.6 * dt, hd = (b.hd || 0) * Math.PI / 180;   /* doorrijden waar hij nu ongeveer is */
+          var dt0 = ((Date.now() - (b.rx || 0)) + (b.oud || 0)) / 1000, dt = dt0 > 20 ? 0 : Math.min(8, dt0), sp = (b.v || 0) / 3.6 * dt,   /* v229: niet meer tot 60 s vooruit gokken (naamkaartje zweefde weg) */ hd = (b.hd || 0) * Math.PI / 180;   /* doorrijden waar hij nu ongeveer is */
           var la = b.lat + Math.cos(hd) * sp / 110540, lo = b.lon + Math.sin(hd) * sp / (111320 * Math.cos(b.lat * Math.PI / 180)); weg[b.van] = 1;
           var m = maatMk[b.van]; if (!m) { var el = document.createElement('div'); el.className = 'maatMk'; el.innerHTML = '<span class="mmAuto">🚙</span><b></b>'; (function (v) { el.querySelector('b').addEventListener('click', function (e) { e.stopPropagation(); window.__maatMenu && window.__maatMenu(v); }); })(b.van); m = maatMk[b.van] = new maplibregl.Marker({ element: el, anchor: 'bottom', rotationAlignment: 'viewport' }).setLngLat([lo, la]).addTo(map); }
           m._doel = { lat: la, lon: lo, hd: b.hd || 0, v: (b.v || 0) / 3.6, t: performance.now() }; var zp = maatGlad(m); la = zp.lat; lo = zp.lon; m.setLngLat([lo, la]); var afst = gdist(ik.lat, ik.lng, la, lo); m.getElement().querySelector('b').textContent = (b.n || 'Maatje') + ' · ' + (afst < 1000 ? Math.round(afst / 10) * 10 + ' m' : (afst / 1000).toFixed(1).replace('.', ',') + ' km');
@@ -12027,6 +12032,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
       Object.keys(maatPijl).forEach(function (k) { if (!weg[k]) { maatPijl[k].remove(); delete maatPijl[k]; } });
     }
     setInterval(function () { try { maatjes(); } catch (e) {} }, 100);
+    (function maatRaf() { try { if (document.body.classList.contains('car') && !document.hidden) Object.keys(maatMk).forEach(function (k) { var m = maatMk[k]; if (m && m._doel && m.getElement().style.display !== 'none') { var z = maatGlad(m); m.setLngLat([z.lon, z.lat]); } }); } catch (e) {} requestAnimationFrame(maatRaf); })();   /* v229: maatjes elk beeldje verschuiven, niet 10x per seconde (schokte) */
     /* v198: schuin kijken = geen muur van iconen aan de horizon. Alles wat ver weg ligt (laadpalen, flitsers, borden, files) verbergen; dichtbij blijft het gewoon staan */
     var verMk = [];
     function verPatch() { if (verPatch.ok || !window.maplibregl) return; verPatch.ok = 1; var P = maplibregl.Marker.prototype, oud = P.addTo; P.addTo = function (m) { verMk.push(this); return oud.call(this, m); }; }
@@ -12037,7 +12043,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
       var d = m._doel, nu = performance.now(); if (!d) return m._p; var dt = Math.min(3, (nu - d.t) / 1000), h = d.hd * Math.PI / 180, s = d.v * dt;
       var pl = d.lat + Math.cos(h) * s / 110540, po = d.lon + Math.sin(h) * s / (111320 * Math.cos(d.lat * Math.PI / 180)), z = m._p, td = Math.min(.25, (nu - (m._zt || nu)) / 1000); m._zt = nu;
       if (!z || !m._glad || gdist(z.lat, z.lon, pl, po) > 80) { z = { lat: pl, lon: po, hd: d.hd }; m._glad = 1; }
-      else { var k = 1 - Math.exp(-td * 2.5), dh = ((d.hd - z.hd + 540) % 360) - 180; z = { lat: z.lat + (pl - z.lat) * k, lon: z.lon + (po - z.lon) * k, hd: (z.hd + dh * Math.min(1, k * 1.6) + 360) % 360 }; }
+      else { var k = 1 - Math.exp(-td * 1.5), dh = ((d.hd - z.hd + 540) % 360) - 180; z = { lat: z.lat + (pl - z.lat) * k, lon: z.lon + (po - z.lon) * k, hd: (z.hd + dh * Math.min(1, k * 1.6) + 360) % 360 }; }
       m._p = z; return z;
     }
     var muntMk = {};
@@ -12108,15 +12114,26 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
       if (f >= 1) { setTimeout(replayStop, 1500); toast('🏁 Einde van de replay'); return; }
       requestAnimationFrame(rpStap);
     }
+    /* v229: tijdens navigatie je autootje netjes op de blauwe lijn zetten (GPS wijkt een paar meter af) */
+    var snapI = 0, snapG = null;
+    function snapRoute(lat, lon) {
+      var N = window.__nav && window.__nav.nu(), g = N && N.geom; if (!g || g.length < 2) return null; if (g !== snapG) { snapG = g; snapI = 0; }
+      var cl = Math.cos(lat * Math.PI / 180), best = null, a = Math.max(0, snapI - 30), b = Math.min(g.length - 1, snapI + 120), vol = snapI === 0 || (snapRoute.mis || 0) > 5;
+      if (vol) { a = 0; b = g.length - 1; }
+      for (var i = a; i < b; i++) { var p = g[i], q = g[i + 1], ax = (p.lon - lon) * 111320 * cl, ay = (p.lat - lat) * 110540, bx = (q.lon - lon) * 111320 * cl, by = (q.lat - lat) * 110540, dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1e-9, t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)), px = ax + dx * t, py = ay + dy * t, d = Math.sqrt(px * px + py * py);
+        if (!best || d < best.d) best = { d: d, i: i, lat: lat + py / 110540, lon: lon + px / (111320 * cl), brg: (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360 }; }
+      if (!best || best.d > 25) { snapRoute.mis = (snapRoute.mis || 0) + 1; return null; } snapRoute.mis = 0; snapI = best.i; return best;
+    }
     function beeld(ts) {
       rafId = 0; if (!map || !mk || !anim || !document.body.classList.contains('kaartrij') || document.hidden) return;
       if (replay) { rafId = requestAnimationFrame(beeld); return; }   /* v159: tijdens een replay stuurt de replay de camera */
       if (ts - vorigBeeld < 30) { rafId = requestAnimationFrame(beeld); return; } vorigBeeld = ts;
       var dt = Math.min(1.6, (ts - anim.t) / 1000), r = anim.brg * Math.PI / 180, d = anim.v * dt, cl = Math.cos(anim.lat * Math.PI / 180);
-      var lat = anim.lat + Math.cos(r) * d / 110540, lon = anim.lon + Math.sin(r) * d / (111320 * cl);
+      var lat = anim.lat + Math.cos(r) * d / 110540, lon = anim.lon + Math.sin(r) * d / (111320 * cl), tb = anim.brg;
+      try { var sn = snapRoute(lat, lon); if (sn && Math.abs(((sn.brg - anim.brg + 540) % 360) - 180) < 40) { lat = sn.lat; lon = sn.lon; tb = sn.brg; } } catch (e) {}   /* v229 */
       if (!cam || Math.abs(cam.lat - lat) > .01 || Math.abs(cam.lon - lon) > .01) cam = { lat: lat, lon: lon, brg: anim.brg, zoom: anim.zoom, pitch: anim.pitch };
       cam.lat += (lat - cam.lat) * .3; cam.lon += (lon - cam.lon) * .3;
-      var db = ((anim.brg - cam.brg + 540) % 360) - 180; cam.brg = (cam.brg + db * .12 + 360) % 360;
+      var db = ((tb - cam.brg + 540) % 360) - 180; cam.brg = (cam.brg + db * .12 + 360) % 360;
       cam.zoom += (anim.zoom - cam.zoom) * .06; cam.pitch += (anim.pitch - cam.pitch) * .08;
       mk.setLngLat([cam.lon, cam.lat]); mk.setRotation(cam.brg); try { auto3d(cam.lat, cam.lon, cam.brg); } catch (e) {}
       if (volg) { var c = [cam.lon, cam.lat]; if (anim.fp) { var rr = cam.brg * Math.PI / 180; c = [cam.lon + Math.sin(rr) * 22 / (111320 * cl), cam.lat + Math.cos(rr) * 22 / 110540]; }

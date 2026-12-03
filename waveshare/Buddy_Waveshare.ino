@@ -38,7 +38,9 @@
 #include <time.h>
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
-static const int FW_VERSIE = 133;   // v133: kaart ook al vóór de eerste afslag bekend is (meteen na route aanzetten); update via telefoon geeft niet meer na 15 s op
+static const int FW_VERSIE = 135;   // v135: file-balk (hoe ver en hoeveel minuten) ook op de kaart, bovenop alles, onder de aankomsttijd
+//   // v134: wifi zonder werkend internet? 10 min overslaan en meteen via de telefoon (scheelt 15 s wachten per keer)
+//   // v133: kaart ook al vóór de eerste afslag bekend is (meteen na route aanzetten); update via telefoon geeft niet meer na 15 s op
 //   // v132: aankomsttijd echt gecentreerd en groter, vlag weg, klok onder de snelheid
 //   // v131: kaart blijft open tijdens navigatie, aankomst-show, vertraging naast aankomsttijd, open bruggen op de rijbalk, geluid hing niet meer vast
 //   // v130: afslag-balkje liep niet mee op de kaart (afstand werd alleen in het gezicht-scherm uitgerekend); aankomsttijd in het midden
@@ -2551,7 +2553,11 @@ static void bnVraagStap() {   // in de loop: de vraag versturen (Bluetooth allee
 static uint8_t *haalUrlWifi(const char *url, size_t &len);
 static uint8_t *haalUrl(const char *url, size_t &len) {
   if (!(WiFi.status() == WL_CONNECTED && (uint32_t)WiFi.localIP() != 0)) return bleHaal(url, len);   // v106: geen wifi? via de telefoon
-  uint8_t *b = haalUrlWifi(url, len); if (!b && viaTelOk()) b = bleHaal(url, len);   // v108: wifi lukt niet (-1)? dan alsnog via de telefoon
+  static uint32_t wifiPauzeTot = 0; static int wifiFout = 0;   // v134: wifi verbonden maar internet werkt niet (hotspot zonder data, te weinig geheugen voor https)
+  if (viaTelOk() && wifiPauzeTot && (int32_t)(wifiPauzeTot - millis()) > 0) return bleHaal(url, len);
+  uint8_t *b = haalUrlWifi(url, len);
+  if (b) wifiFout = 0; else if (++wifiFout >= 2 && viaTelOk()) { wifiPauzeTot = millis() + 600000UL; wifiFout = 0; logRegel("wifi geeft geen internet, 10 min alles via de telefoon"); }
+  if (!b && viaTelOk()) b = bleHaal(url, len);   // v108: wifi lukt niet (-1)? dan alsnog via de telefoon
   return b;
 }
 static uint8_t *haalUrlWifi(const char *url, size_t &len) {
@@ -3557,6 +3563,12 @@ static void drawKaart() {
         roundRect(120 - wk / 2 - 5, ty + 32, wk + 10, 16, 8, 0x0000); frame->setTextColor(0xBDF7); frame->setTextSize(2); frame->setCursor(X(120) - Lk * 6, Y(ty + 34)); frame->print(km); (void)rt; } } }
   if (klokOk()) { int hh, mm; lokaleTijd(hh, mm); char kt[6]; snprintf(kt, sizeof kt, "%02d:%02d", hh, mm); float k = (X(200) - X(80)) / 120.f, wk = 5 * 12 / k;   // v132: klok onder je snelheid
     roundRect(188 - wk / 2 - 5, 150, wk + 10, 18, 8, 0x0000); frame->setTextColor(0xFFFF); frame->setTextSize(2); frame->setCursor(X(188) - 30, Y(152)); frame->print(kt); }
+  { bool tl = phoneFresh(); int fD = tl ? phone.fileD : lokFileD, fM = tl ? phone.fileMin : lokFileMin;   // v135: file-balk op de kaart, als laatste getekend zodat er niets doorheen loopt
+    if (!robotModus && fD >= 0) { char ft[32]; if (fD < 950) snprintf(ft, sizeof ft, "FILE %dm", (fD / 50) * 50); else snprintf(ft, sizeof ft, "FILE %d,%dkm", fD / 1000, (fD % 1000) / 100);
+      if (fM > 0) { size_t l = strlen(ft); snprintf(ft + l, sizeof ft - l, " +%dmin", fM); }
+      float k = (X(200) - X(80)) / 120.f; int L = strlen(ft); float w = L * 12 / k + 26, y0 = 82; roundRect(120 - w / 2, y0, w, 22, 11, 0xB000); frame->drawRoundRect(X(120 - w / 2), Y(y0), S(w), S(22), S(11), 0xFFFF);
+      bool aan = (millis() / 400) % 2; circle(120 - w / 2 + 9, y0 + 11, 3, aan ? 0xFFE0 : 0x7800);
+      frame->setTextColor(0xFFFF); frame->setTextSize(2); frame->setCursor(X(120 + 6) - L * 6, Y(y0 + 4)); frame->print(ft); } }
   if ((int32_t)(goedZoT - millis()) > 0) { roundRect(78, 92, 84, 24, 12, 0x0B0A); frame->setTextColor(0xFFFF); frame->setTextSize(2); frame->setCursor(X(120) - 42, Y(97)); frame->print("GOED ZO"); }   // v115: na een afslag
   uint32_t ov = millis() - kaartOvergangT;   // v77: overgang: twee handjes trekken het gezicht open
   if (kaartOvergangT && ov < 1500) { float t = ov / 1500.f; kaartOvergang(t < .3f ? 0 : powf((t - .3f) / .7f, 1.6f), t < .3f ? t / .3f : 1); }
