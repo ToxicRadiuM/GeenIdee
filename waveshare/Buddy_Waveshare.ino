@@ -38,7 +38,9 @@
 #include <time.h>
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
-static const int FW_VERSIE = 135;   // v135: file-balk (hoe ver en hoeveel minuten) ook op de kaart, bovenop alles, onder de aankomsttijd
+static const int FW_VERSIE = 136;   // v136 ook: logboek schrijven gebeurt op de achtergrond (flash-schrijven liet het beeld even haperen), fps-teller aan te zetten in de app, flitsers alleen op je route
+//   // v136: kaart veel sneller: alleen wegen in de buurt, elk punt 1x uitrekenen, dicht op elkaar liggende punten overslaan, minder rondjes
+//   // v135: file-balk (hoe ver en hoeveel minuten) ook op de kaart, bovenop alles, onder de aankomsttijd
 //   // v134: wifi zonder werkend internet? 10 min overslaan en meteen via de telefoon (scheelt 15 s wachten per keer)
 //   // v133: kaart ook al vóór de eerste afslag bekend is (meteen na route aanzetten); update via telefoon geeft niet meer na 15 s op
 //   // v132: aankomsttijd echt gecentreerd en groter, vlag weg, klok onder de snelheid
@@ -87,6 +89,7 @@ static float gRefX = 0, gRefY = 0, gRefZ = 1; static bool gRefOk = false; static
 static char robotTxt[40] = "";
 static volatile float wxTemp = -99; static volatile int wxCode = -1, wxRegenOver = -1; static volatile uint32_t wxT = 0;
 static bool wxVers();
+static bool toonFps = false;   // v136: fps-teller bovenin (aan te zetten in de app)
 static uint8_t hoedStand = 1;   // v128: 1 alle hoedjes (feest + weer + jarige collega), 2 alleen feestdagen, 0 nooit
 static bool robotModus = false; static uint8_t randStijl = 0;   // v122: 0 lucht (op tafel), 1 geen, 2 regenboog, 3 KITT, 4 ademen, 5 vaste kleur (oogkleur)
 static bool klokOk(); static void lokaleTijd(int &hh, int &mm);   // v47: stilstaan = gewoon een mini-robotje (geen snelheid/bord), rijden = alles terug
@@ -155,10 +158,13 @@ static void logRegel(const char *fmt, ...) {
       *w++ = *r++; }
     *w = 0; }
   Serial.println(buf);
-  if (!logFs || !logMutex || xSemaphoreTake(logMutex, pdMS_TO_TICKS(50)) != pdTRUE) return;
-  File f = logFs->open(LOGF, FILE_APPEND);
-  if (f) { f.println(buf); size_t sz = f.size(); f.close(); if (sz > 200000) { logFs->remove(LOGOUD); logFs->rename(LOGF, LOGOUD); } }
-  xSemaphoreGive(logMutex);
+  if (!logFs || !logMutex) return;
+  static QueueHandle_t logQ = nullptr;   // v136: niet meer zelf naar flash schrijven (duurt soms 10-50 ms = hapering), maar in een rij zetten voor een taakje op de andere kern
+  if (!logQ) { logQ = xQueueCreate(32, 200); if (logQ) xTaskCreatePinnedToCore([](void *q) { QueueHandle_t Q = (QueueHandle_t)q; char r[200];
+      for (;;) { if (xQueueReceive(Q, r, portMAX_DELAY) != pdTRUE) continue; if (xSemaphoreTake(logMutex, pdMS_TO_TICKS(2000)) != pdTRUE) continue;
+        File f = logFs->open(LOGF, FILE_APPEND); size_t sz = 0; if (f) { f.println(r); while (xQueueReceive(Q, r, 0) == pdTRUE) f.println(r); sz = f.size(); f.close(); }
+        if (sz > 200000) { logFs->remove(LOGOUD); logFs->rename(LOGF, LOGOUD); } xSemaphoreGive(logMutex); } }, "BuddyLogSchrijf", 4096, logQ, 1, nullptr, 0); }
+  if (logQ) xQueueSend(logQ, buf, 0);
 }
 static void spoor(int i, uint32_t v) { if (rtcSpoor[0] != 0xB0DD1E5) { memset(rtcSpoor, 0, sizeof rtcSpoor); rtcSpoor[0] = 0xB0DD1E5; } rtcSpoor[i] = v; rtcSpoor[5] = millis() / 1000; }
 static const char *resetReden() {
@@ -1031,18 +1037,19 @@ float cameraDistanceM(float a1,float o1,float a2,float o2) {
 struct NetCam { float lat, lon; int16_t lim; uint8_t type; };
 static NetCam *netCams = nullptr; static volatile int netCamN = 0;
 static NetCam *extraCams = nullptr; static volatile int extraCamN = 0;   // v28: mobiele controles + flitsers van de groep (Worker)
+static bool camOpRoute(float la, float lo);   // v136
 void checkBuddyCameras() {
   if(!gpsFix) return; int best=99999, lim=0; float bLat = 0, bLon = 0;
   int nn = netCamN; NetCam *nc = netCams;
   if (nn > 0 && nc) {
     for (int i = 0; i < nn; i++) { if (fabsf(nc[i].lat-gpsLat)>.012f || fabsf(nc[i].lon-gpsLon)>.018f) continue;
-      int dist=(int)cameraDistanceM(gpsLat,gpsLon,nc[i].lat,nc[i].lon); if(dist<best){best=dist;lim=nc[i].lim;bLat=nc[i].lat;bLon=nc[i].lon;} }
+      if (!camOpRoute(nc[i].lat, nc[i].lon)) continue; int dist=(int)cameraDistanceM(gpsLat,gpsLon,nc[i].lat,nc[i].lon); if(dist<best){best=dist;lim=nc[i].lim;bLat=nc[i].lat;bLon=nc[i].lon;} }
   }
   { int en = extraCamN; NetCam *ec = extraCams;
     if (en > 0 && ec) for (int i = 0; i < en; i++) { if (fabsf(ec[i].lat-gpsLat)>.012f || fabsf(ec[i].lon-gpsLon)>.018f) continue;
-      int dist=(int)cameraDistanceM(gpsLat,gpsLon,ec[i].lat,ec[i].lon); if(dist<best){best=dist;lim=ec[i].lim;bLat=ec[i].lat;bLon=ec[i].lon;} } }
+      if (!camOpRoute(ec[i].lat, ec[i].lon)) continue; int dist=(int)cameraDistanceM(gpsLat,gpsLon,ec[i].lat,ec[i].lon); if(dist<best){best=dist;lim=ec[i].lim;bLat=ec[i].lat;bLon=ec[i].lon;} } }
   if (nn > 0 && nc) {} else for(size_t i=0;i<BUDDY_CAMERA_COUNT;i++){ BuddyCamera c; memcpy_P(&c,&buddyCameras[i],sizeof(c));
-    if(fabsf(c.lat-gpsLat)>.012f || fabsf(c.lon-gpsLon)>.018f) continue;
+    if(fabsf(c.lat-gpsLat)>.012f || fabsf(c.lon-gpsLon)>.018f) continue; if (!camOpRoute(c.lat, c.lon)) continue;
     int dist=(int)cameraDistanceM(gpsLat,gpsLon,c.lat,c.lon); if(dist<best){best=dist;lim=c.limit;bLat=c.lat;bLon=c.lon;}
   }
   // v25: voorbij = voorbij. Loopt de afstand op (je rijdt ervan weg), dan niet meer melden tot je ver weg bent.
@@ -1226,6 +1233,13 @@ static volatile bool appNet = false; static volatile uint8_t bnStaat = 0; static
 static volatile uint16_t bnId = 0, bnSeq = 0; static volatile uint32_t bnLaatst = 0; static char bnVraag[300]; static volatile bool bnVraagKlaar = false; static volatile uint8_t bnHerhaal = 0;
 // v76: route van de app (voor de kaart op Buddy+). Twee vaste buffers in PSRAM, nooit vrijgeven (tekenen en ontvangen lopen tegelijk)
 static const int RT_MAX = 1200; static float *rtA = nullptr, *rtB = nullptr, *rtPt = nullptr; static volatile int rtN = 0; static int rtNieuwN = 0; static bool rtBezig = false;
+static bool camOpRoute(float la, float lo) {   // v136: met een route alleen flitsers die OP de route staan (binnen 45 m); zonder route alles
+  const float *r = rtPt; int n = rtN; if (n < 2 || !r) return true; float kx = 111320.f * cosf(la * .0174533f), ky = 110540.f;
+  for (int k = 0; k + 1 < n; k++) { float ax = (r[k * 2 + 1] - lo) * kx, ay = (r[k * 2] - la) * ky, bx = (r[k * 2 + 3] - lo) * kx, by = (r[k * 2 + 2] - la) * ky;
+    if ((ax > 600 && bx > 600) || (ax < -600 && bx < -600) || (ay > 600 && by > 600) || (ay < -600 && by < -600)) continue;
+    float dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 0 ? fmaxf(0, fminf(1, -(ax * dx + ay * dy) / l2)) : 0, px = ax + dx * t, py = ay + dy * t;
+    if (px * px + py * py < 45 * 45) return true; }
+  return false; }
 static uint8_t kaartStand = 0; static uint32_t kaartGezichtTot = 0, kaartOvergangT = 0, kaartSluitT = 0; static bool kaartVorige = false;
 static uint8_t *rtFile = nullptr;   // v81: 1 = dit stukje route ligt in een file (rood)
 struct BlItem { char s; int16_t a, b; }; static BlItem blItems[20]; static volatile int blN = 0; static int blLang = 0; static uint32_t blT = 0; static int blKlaar = -1;   // v116: blKlaar = hoeveel van de hele route al gereden (promille), -1 = onbekend   // v84: de boog (wat komt eraan)
@@ -1360,6 +1374,7 @@ static void parsePhone(char *line) {
       else if (tok[0] == 'v' && tok[1] == '=') setVol = atoi(tok + 2);
       else if (tok[0] == 'a' && tok[1] == '=') { float f = atof(tok + 2); if (f > .2f && f < 5) animFactor = f; }
       else if (tok[0] == 'w' && tok[1] == '=') setWarn = atoi(tok + 2) ? 1 : 0;   // v39: waarschuwen bij ruim te hard
+      else if (tok[0] == 'f' && tok[1] == '=') { toonFps = atoi(tok + 2) == 1; }   // v136
       else if (tok[0] == 'h' && tok[1] == '=') { int h = constrain(atoi(tok + 2), 0, 2); if (h != hoedStand) { hoedStand = h; buddyPrefs.putUChar("hoed", h); } }   // v128
       else if (tok[0] == 'r' && tok[1] == '=') { int rs = constrain(atoi(tok + 2), 0, 5); if (rs != randStijl) { randStijl = rs; buddyPrefs.putUChar("rand", rs); } }   // v122: rand om het scherm
       else if (tok[0] == 'o' && tok[1] == '=') { strncpy(outfitK, tok + 2, sizeof outfitK - 1); outfitK[sizeof outfitK - 1] = 0; outfitT = millis(); }
@@ -2405,6 +2420,13 @@ static void drawRitKlaar() {
 }
 
 // ===================== v22: grote cijfers, klok, slapen en nachtstand =====================
+static void dikLijnK(float x1, float y1, float x2, float y2, float w, uint16_t c, bool kop0) {   // v136: zelfde als dikLijn, maar het rondje aan het begin alleen als het nodig is (scheelt de helft van de rondjes)
+  float dx = x2 - x1, dy = y2 - y1, l = sqrtf(dx * dx + dy * dy); if (l < .01f) l = .01f;
+  float nx = -dy / l * w / 2, ny = dx / l * w / 2;
+  frame->fillTriangle(X(x1 + nx), Y(y1 + ny), X(x2 + nx), Y(y2 + ny), X(x2 - nx), Y(y2 - ny), c);
+  frame->fillTriangle(X(x1 + nx), Y(y1 + ny), X(x2 - nx), Y(y2 - ny), X(x1 - nx), Y(y1 - ny), c);
+  int r = S(w / 2); if (kop0) frame->fillCircle(X(x1), Y(y1), r, c); frame->fillCircle(X(x2), Y(y2), r, c);
+}
 static void dikLijn(float x1, float y1, float x2, float y2, float w, uint16_t c) {
   boxAdd(fminf(x1, x2) - w, fminf(y1, y2) - w, fmaxf(x1, x2) + w, fmaxf(y1, y2) + w);
   float dx = x2 - x1, dy = y2 - y1, l = sqrtf(dx * dx + dy * dy); if (l < .01f) l = .01f;
@@ -3500,12 +3522,27 @@ static void drawKaart() {
   static bool nacht = false; { static uint32_t nT = 0; if (millis() - nT > 30000) { nT = millis(); int hh = 12, mm = 0; if (klokOk()) lokaleTijd(hh, mm); nacht = hh >= 18 || hh < 7; } }   // v115: nachtkaart
   auto wegKl = [](int soort, bool rand) -> uint16_t { if (nacht) return rand ? (soort == 2 ? 0x4100 : 0x0861) : (soort == 2 ? 0xA3A0 : soort == 1 ? 0x6B4D : 0x4208); return rand ? (soort == 2 ? 0x8200 : 0x18E3) : (soort == 2 ? 0xFD60 : soort == 1 ? 0xC618 : 0x7BEF); };
   auto wegBr = [](int soort) -> float { return soort == 2 ? 4.6f : soort == 1 ? 3.6f : 2.4f; };
-  for (int pass = 0; pass < 2; pass++) {   // v87: eerst de donkere rand, dan de lichte weg erover
-    if (wegen && wegPt) for (int i = 0; i < wegN; i++) {   // wegen om je heen
-      const Weg &g = wegen[i]; const float *pt = wegPt + g.p0; float px = 0, py = 0; bool pv = false; int soort = g.lim >= 100 ? 2 : g.lim >= 70 ? 1 : 0;   // v114: p0 telt al per getal (stond dubbel: kriskras-lijnen)
-      for (int k = 0; k < g.n; k++) { float la = pt[k * 2], lo = pt[k * 2 + 1];
-        if (fabsf(la - lat) > dla || fabsf(lo - lon) > dlo) { pv = false; continue; }
-        float x, y; proj(la, lo, x, y); if (pv && (binnen(x, y) || binnen(px, py))) dikLijn(px, py, x, y, wegBr(soort) + (pass ? 0 : 2.2f), wegKl(soort, !pass)); px = x; py = y; pv = true; } }
+  if (wegen && wegPt && wegN) {   // v136: snelle wegen: (1) per weg een kader, wegen ver weg meteen overslaan (2) elk punt 1x omrekenen naar het scherm (3) punten < 1,5 beeldpuntje van de vorige overslaan (4) 1 rondje per knik i.p.v. 2
+    static const void *bbW = nullptr, *bbP = nullptr; static int bbN = 0, bbCap = 0; static float *bb = nullptr;
+    if (bbW != (const void *)wegen || bbP != (const void *)wegPt || bbN != wegN) {
+      if (wegN > bbCap) { free(bb); bb = (float *)ps_malloc((size_t)wegN * 4 * sizeof(float)); bbCap = bb ? wegN : 0; }
+      if (bb) for (int i = 0; i < wegN; i++) { const Weg &g = wegen[i]; const float *pt = wegPt + g.p0; float a0 = 1e9f, a1 = -1e9f, o0 = 1e9f, o1 = -1e9f;
+        for (int k = 0; k < g.n; k++) { float la = pt[k * 2], lo = pt[k * 2 + 1]; a0 = fminf(a0, la); a1 = fmaxf(a1, la); o0 = fminf(o0, lo); o1 = fmaxf(o1, lo); }
+        bb[i * 4] = a0; bb[i * 4 + 1] = a1; bb[i * 4 + 2] = o0; bb[i * 4 + 3] = o1; }
+      bbW = wegen; bbP = wegPt; bbN = wegN; }
+    struct WSeg { float x1, y1, x2, y2; uint8_t s, kop; }; static WSeg *sg = nullptr; const int SGMAX = 6000; if (!sg) sg = (WSeg *)ps_malloc(SGMAX * sizeof(WSeg)); int ns = 0;
+    if (sg) for (int i = 0; i < wegN && ns < SGMAX; i++) {
+      if (bb && (bb[i * 4 + 1] < lat - dla || bb[i * 4] > lat + dla || bb[i * 4 + 3] < lon - dlo || bb[i * 4 + 2] > lon + dlo)) continue;
+      const Weg &g = wegen[i]; const float *pt = wegPt + g.p0; float px = 0, py = 0; bool pv = false, kop = true; int soort = g.lim >= 100 ? 2 : g.lim >= 70 ? 1 : 0;
+      for (int k = 0; k < g.n && ns < SGMAX; k++) { float la = pt[k * 2], lo = pt[k * 2 + 1];
+        if (fabsf(la - lat) > dla || fabsf(lo - lon) > dlo) { pv = false; kop = true; continue; }
+        float x, y; proj(la, lo, x, y);
+        if (pv && k < g.n - 1 && (x - px) * (x - px) + (y - py) * (y - py) < 2.25f) continue;   // te dichtbij: overslaan
+        if (pv) { if (binnen(x, y) || binnen(px, py)) { sg[ns++] = {px, py, x, y, (uint8_t)soort, (uint8_t)kop}; kop = false; } else kop = true; }
+        px = x; py = y; pv = true; } }
+    boxAdd(0, 0, 240, 240);
+    for (int pass = 0; pass < 2; pass++) for (int q = 0; q < ns; q++) { const WSeg &w = sg[q]; dikLijnK(w.x1, w.y1, w.x2, w.y2, wegBr(w.s) + (pass ? 0 : 2.2f), wegKl(w.s, !pass), w.kop); } }
+  for (int pass = 0; pass < 2; pass++) {   // v87: eerst de donkere rand, dan de lichte weg erover (alleen nog voor de wegen van de app)
     if ((!wegen || !wegPt || !wegN) && awPt && awF) { float px = 0, py = 0; bool pv = false; int n = awN;   // v85: wegen om je heen van de app
       for (int k = 0; k < n; k++) { float la = awPt[k * 2], lo = awPt[k * 2 + 1]; if (awF[k] & 1) pv = false; if (fabsf(la - lat) > dla || fabsf(lo - lon) > dlo) { pv = false; continue; }
         float x, y; proj(la, lo, x, y); int soort = (awF[k] & 4) ? 2 : (awF[k] & 2) ? 1 : 0; if (pv && (binnen(x, y) || binnen(px, py))) dikLijn(px, py, x, y, wegBr(soort) + (pass ? 0 : 2.2f), wegKl(soort, !pass)); px = x; py = y; pv = true; } } }
@@ -4523,6 +4560,7 @@ void loop(){
  updateMood(dt); updateParticles(dt);
  uint32_t drawStartUs=micros();
  drawFace(); drawRand(kaartNu()); tekenRaket(); tekenXp(); { bool kn = kaartNu(); if (!kn && !((int32_t)(showTot - millis()) > 0) && !((int32_t)(meterTot - millis()) > 0)) drawKaartKnop(); }   // v84; v110: KAART-knop bovenop
+ if (toonFps) { char fb[12]; snprintf(fb, sizeof fb, "%.0f fps", laatsteFps); boxAdd(92, 4, 148, 18); roundRect(94, 5, 52, 12, 6, 0x0000); frame->setTextColor(laatsteFps >= 45 ? 0x07E0 : laatsteFps >= 30 ? 0xFFE0 : 0xF800); frame->setTextSize(1); frame->setCursor(X(120) - strlen(fb) * 3, Y(7)); frame->print(fb); }   // v136
  uint32_t drawDoneUs=micros();
  flushDirty();
  uint32_t flushDoneUs=drawDoneUs+flushLastUs;  // v16: verzendtijd van het vorige beeld (loopt parallel)

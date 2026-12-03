@@ -1249,6 +1249,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
       <div class="limitrow"><label for="scLicht">Helderheid</label><input type="range" id="scLicht" min="10" max="100" step="5" value="65"></div>
       <div class="limitrow"><label for="scVol">Volume</label><input type="range" id="scVol" min="0" max="100" step="5" value="80"></div>
       <div class="limitrow"><label for="scRand">Rand om het scherm</label><select id="scRand"><option value="0" selected>🌅 Kleurt mee met de lucht (op tafel)</option><option value="1">⚫ Geen rand</option><option value="2">🌈 Regenboog</option><option value="3">🔴 KITT (Knight Rider)</option><option value="4">💙 Ademen</option><option value="5">⭕ Vaste kleur (oogkleur)</option></select></div>
+      <div class="limitrow"><label for="scFps">FPS-teller</label><select id="scFps"><option value="0" selected>Uit</option><option value="1">Aan (bovenin het scherm)</option></select></div>
       <div class="limitrow"><label for="scHoed">Hoedjes</label><select id="scHoed"><option value="1" selected>🎩 Alle (feestdagen, muts bij vorst, zonnebril)</option><option value="2">🎉 Alleen feestdagen</option><option value="0">🚫 Geen hoedjes</option></select></div>
       <div class="limitrow"><label for="scAnim">Animaties</label><select id="scAnim"><option value="2">Rustig</option><option value="1" selected>Normaal</option><option value="0.5">Veel</option></select></div>
       <div class="limitrow"><label for="scWarn">Waarschuwen bij ruim te hard</label><select id="scWarn"><option value="1" selected>Aan (boos kijken + piepje)</option><option value="0">Uit</option></select></div>
@@ -3609,6 +3610,13 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     if (d * Math.sin(a * RAD) > 40 + 0.07 * d) return null;
     return { d: d };
   }
+  function camOpNavRoute(la, lo) {   /* v230: geen route = alles; met route alleen binnen 45 m van de blauwe lijn */
+    var N = window.__nav && window.__nav.nu(); if (!N || !N.geom || N.geom.length < 2) return true; var g = N.geom, kx = 111320 * Math.cos(la * Math.PI / 180), ky = 110540;
+    for (var i = 0; i + 1 < g.length; i++) { var ax = (g[i].lon - lo) * kx, ay = (g[i].lat - la) * ky, bx = (g[i + 1].lon - lo) * kx, by = (g[i + 1].lat - la) * ky;
+      if ((ax > 600 && bx > 600) || (ax < -600 && bx < -600) || (ay > 600 && by > 600) || (ay < -600 && by < -600)) continue;
+      var dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0, px = ax + dx * t, py = ay + dy * t; if (px * px + py * py < 2025) return true; }
+    return false;
+  }
   function monitorStep(M, f) {
     var ev = [], d, tr, c;
     if (M.traj) {
@@ -3638,6 +3646,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
           /* v70: een flitser met een veel lagere limiet dan jouw weg staat bijna altijd op een weg ernaast (bv. een 50-flitser naast de snelweg) */
           if (it.kind === 'cam' && it.limit && f.rl && f.rl - it.limit >= 30) continue;
           a = aheadInfo(f.lat, f.lon, f.hdg, it);
+          if (a && !camOpNavRoute(it.lat, it.lon)) a = null;   /* v230: route aan? dan alleen flitsers die op je route staan */
           if (a && (!best || a.d < best.d)) best = { it: it, d: a.d };
         }
         if (best) M.cur = { it: best.it, dist: best.d, min: best.d, vMin: f.v };
@@ -4874,7 +4883,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
       rt.duration = Math.min(rt.duration, c.rt.duration); return { rt: rt, via: null }; }).catch(function () { return c; });
   }
   function heeftLus(rt) {   /* v191: route gaat van de snelweg af en binnen 3 km weer op (afrit, rotonde, oprit) = omweg door een tussenpunt dat op een brug/viaduct terechtkwam */
-    if (lusPlek(rt)) return true; var af = -1, d = 0; try { rt.legs.forEach(function (l) { l.steps.forEach(function (st) { var t = st.maneuver && st.maneuver.type; if (t === 'off ramp') af = d; else if (t === 'on ramp' && af >= 0 && d - af < 3000) throw 1; d += st.distance || 0; }); }); } catch (e) { if (e === 1) return true; } return false;
+    if (lusPlek(rt)) return true; var af = -1, d = 0, vorRef = '', afRef = '';   /* v230: ook 'afrit naar A59' en dan binnen 3 km weer 'voeg in naar A59' = lus (was alleen afrit + oprit) */ try { rt.legs.forEach(function (l) { l.steps.forEach(function (st) { var t = st.maneuver && st.maneuver.type, rf = String(st.ref || st.name || '').split(/[;\s]/)[0]; if (t === 'off ramp') { af = d; afRef = vorRef; } else if (af >= 0 && d - af < 3000 && (t === 'on ramp' || (t === 'merge' && afRef && rf && rf === afRef))) throw 1; if (t !== 'off ramp' && rf) vorRef = rf; d += st.distance || 0; }); }); } catch (e) { if (e === 1) return true; } return false;
   }
   function routeKandidaten(van, naar, qs) {   /* gewone alternatieven + routes via de bruggen, ontdubbeld */
     var rh = navRoute.rh, br = function (n) { return rh == null ? '' : '&bearings=' + rh + ',35' + new Array(n).join(';') + '&radiuses=40' + new Array(n).join(';unlimited'); };
@@ -4966,6 +4975,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
       if (opnieuw) { var wilPont = oud ? oud.pont : !navPont, ok = lijst.filter(function (c) { return wilPont || !heeftPont(c.rt); }); if (!ok.length) ok = lijst;
         /* v191: rijdend nooit een nieuwe route die begint met 'omkeren': je rijdt bewust deze kant op (bv. om een file heen). Liever een route die vooruit verder gaat */
         if ((S.speed || 0) > 15) { var vooruit = ok.filter(function (c) { return !heeftOmkeer(c.rt); }); if (vooruit.length && vooruit[0] !== ok[0]) lg('route: route zonder omkeren gekozen (' + Math.round(vooruit[0].rt.distance / 100) / 10 + ' km)'); if (vooruit.length) ok = vooruit; }
+        { var zl = ok.filter(function (c) { return !heeftLus(c.rt); }); if (zl.length) ok = zl; }   /* v230: ook bij opnieuw berekenen geen afrit-en-weer-op */
         var c = ok[0]; navBouw(c.rt, naar, true, c.via); return; }
       /* v223: keuzelijst laat altijd beide soorten zien (2 zonder, 2 met pontje); 'pontjes vermijden' geldt alleen nog voor opnieuw berekenen onderweg */
       if (lijst.length === 1) { navBouw(lijst[0].rt, naar, false, lijst[0].via); return; }
@@ -5624,7 +5634,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     if (logs.length > 500) logs.splice(0, logs.length - 500);
     if (Date.now() - logSave > 4000) { logSave = Date.now(); try { localStorage.setItem(LOGKEY, JSON.stringify(logs)); } catch (e) {} }
   }
-  var VERSION = 'v229';
+  var VERSION = 'v230';
   $('verTxt').textContent = 'Buddy ' + VERSION;
   lg('start ' + VERSION);
   function sampleLog(acc) {
@@ -9086,7 +9096,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     /* v77: instellingen + outfit naar het schermpje */
     var SCKEY = 'dashboardmaatje-scherm-v1', sc = { l: 65, v: 80, a: '1', w: '1' };
     try { var sc0 = JSON.parse(localStorage.getItem(SCKEY)); if (sc0) sc = sc0; } catch (e) {}
-    $('scLicht').value = sc.l; $('scVol').value = sc.v; $('scAnim').value = sc.a; $('scWarn').value = sc.w == null ? '1' : sc.w; $('scRand').value = sc.r || '0'; $('scHoed').value = sc.h == null ? '1' : sc.h;
+    $('scLicht').value = sc.l; $('scVol').value = sc.v; $('scAnim').value = sc.a; $('scWarn').value = sc.w == null ? '1' : sc.w; $('scRand').value = sc.r || '0'; $('scHoed').value = sc.h == null ? '1' : sc.h; $('scFps').value = sc.f || '0';
     /* v168: internet doorgeven aan Buddy+ (geen hotspot nodig). Buddy+ vraagt een adres, wij halen het op en sturen het in stukjes terug. */
     var nqId = null, nqUrl = '', netJob = null, netQ = [], pompT = 0, pompStuurT = 0, grootStuk = 500, netFout = 0;
     function netHaal(id, url) {
@@ -9125,8 +9135,8 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
       return st.reduce(function (pr, x) { return pr.then(function () { return rx.writeValueWithoutResponse ? rx.writeValueWithoutResponse(x) : rx.writeValue(x); }); }, Promise.resolve());
     }
     var scT = null;
-    function stuurInst() { clearTimeout(scT); scT = setTimeout(function () { if (!rx) return; bezig = true; stuurTekst('SET:l=' + sc.l + ';v=' + sc.v + ';a=' + sc.a + ';w=' + (sc.w == null ? '1' : sc.w) + ';r=' + (sc.r || '0') + ';h=' + (sc.h == null ? '1' : sc.h) + ';o=' + (typeof huidigOutfit === 'function' ? huidigOutfit() : 'geen')).catch(function () {}).then(function () { bezig = false; }); }, 400); }
-    ['scLicht', 'scVol', 'scAnim', 'scWarn', 'scRand', 'scHoed'].forEach(function (id) { $(id).addEventListener('change', function () { sc.l = +$('scLicht').value; sc.v = +$('scVol').value; sc.a = $('scAnim').value; sc.w = $('scWarn').value; sc.r = $('scRand').value; sc.h = $('scHoed').value; try { localStorage.setItem(SCKEY, JSON.stringify(sc)); } catch (e) {} stuurInst(); }); });
+    function stuurInst() { clearTimeout(scT); scT = setTimeout(function () { if (!rx) return; bezig = true; stuurTekst('SET:l=' + sc.l + ';v=' + sc.v + ';a=' + sc.a + ';w=' + (sc.w == null ? '1' : sc.w) + ';r=' + (sc.r || '0') + ';h=' + (sc.h == null ? '1' : sc.h) + ';f=' + (sc.f || '0') + ';o=' + (typeof huidigOutfit === 'function' ? huidigOutfit() : 'geen')).catch(function () {}).then(function () { bezig = false; }); }, 400); }
+    ['scLicht', 'scVol', 'scAnim', 'scWarn', 'scRand', 'scHoed', 'scFps'].forEach(function (id) { $(id).addEventListener('change', function () { sc.l = +$('scLicht').value; sc.v = +$('scVol').value; sc.a = $('scAnim').value; sc.w = $('scWarn').value; sc.r = $('scRand').value; sc.h = $('scHoed').value; sc.f = $('scFps').value; try { localStorage.setItem(SCKEY, JSON.stringify(sc)); } catch (e) {} stuurInst(); }); });
     window.__scStuur = function () { stuurInst(); setTimeout(persStuur, 900); };
     window.__scDoe = function (t) { if (rx) klein('DOE:' + t); };
     window.__scStuur = function (t) { if (rx) klein(t); };
@@ -9848,6 +9858,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
   /* ---------- v193: changelog onder Meer ---------- */
   (function () {
     var LOG = [
+      ['v230', '3 dec', ['Kaart in de app loopt nu op 60 beelden per seconde (was 33, dat haperde)', 'Geen rare afrit meer van de snelweg om er 1 km later weer op te gaan (bv. A59): zo\'n lus wordt nu ook herkend als het "voeg in" heet', 'Met een route aan: alleen nog waarschuwen voor flitsers die op je route staan (app en Buddy+)', 'Buddy+ (v136): kaart veel vloeiender (alleen wegen in de buurt, elk punt 1x uitrekenen, minder rondjes), logboek schrijven op de achtergrond zodat het beeld niet meer hapert, en een fps-teller die je onder Buddy+ aan kunt zetten']],
       ['v229', '3 dec', ['Je autootje rijdt tijdens navigatie netjes op de blauwe lijn', 'Autootjes van de groep glijden vloeiend in plaats van te schokken', 'Overpass-server maps.mail.ru eruit (faalde vrijwel altijd)', 'Buddy+ ziet nu ook groepsmaatjes binnen 5 km (niet alleen die live verbonden zijn)', 'Naamkaartje van een collega zweeft niet meer weg van zijn auto', 'Buddy+ (v135): rode file-balk met afstand en minuten ook op de kaart, bovenop alles', 'Routekeuze: eerst de routes over de snelweg (nu ook vaker via de A2); een pontje alleen als het minstens 15 minuten sneller is, en dan als laatste optie (hooguit 1)', 'Buddy+ (v134): als de wifi geen internet geeft gaat alles meteen via de telefoon (eerst 15 s wachten per keer, en dan vaak mislukt)']],
       ['v228', '1 dec', ['Buddy+ (v133): kaart werkt meteen na het aanzetten van de route (ook vóór de eerste afslag), en een update via de telefoon geeft niet meer op als de app even op de achtergrond staat']],
       ['v227', '30 nov', ['Buddy+ (v132): aankomsttijd groot en echt in het midden bovenin (vlaggetje en zwarte balk weg), km eronder, en een klok onder je snelheid']],
@@ -12127,14 +12138,14 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     function beeld(ts) {
       rafId = 0; if (!map || !mk || !anim || !document.body.classList.contains('kaartrij') || document.hidden) return;
       if (replay) { rafId = requestAnimationFrame(beeld); return; }   /* v159: tijdens een replay stuurt de replay de camera */
-      if (ts - vorigBeeld < 30) { rafId = requestAnimationFrame(beeld); return; } vorigBeeld = ts;
+      if (ts - vorigBeeld < 14) { rafId = requestAnimationFrame(beeld); return; } var fdt = Math.min(.1, (ts - (vorigBeeld || ts)) / 1000) || .016, kf = function (k) { return 1 - Math.pow(1 - k, fdt * 30); }; vorigBeeld = ts;   /* v230: was max 33 beelden/s (haperig op een 120 Hz-scherm); nu 60, en het naschuiven hangt van de tijd af, niet van het aantal beelden */
       var dt = Math.min(1.6, (ts - anim.t) / 1000), r = anim.brg * Math.PI / 180, d = anim.v * dt, cl = Math.cos(anim.lat * Math.PI / 180);
       var lat = anim.lat + Math.cos(r) * d / 110540, lon = anim.lon + Math.sin(r) * d / (111320 * cl), tb = anim.brg;
       try { var sn = snapRoute(lat, lon); if (sn && Math.abs(((sn.brg - anim.brg + 540) % 360) - 180) < 40) { lat = sn.lat; lon = sn.lon; tb = sn.brg; } } catch (e) {}   /* v229 */
       if (!cam || Math.abs(cam.lat - lat) > .01 || Math.abs(cam.lon - lon) > .01) cam = { lat: lat, lon: lon, brg: anim.brg, zoom: anim.zoom, pitch: anim.pitch };
-      cam.lat += (lat - cam.lat) * .3; cam.lon += (lon - cam.lon) * .3;
-      var db = ((tb - cam.brg + 540) % 360) - 180; cam.brg = (cam.brg + db * .12 + 360) % 360;
-      cam.zoom += (anim.zoom - cam.zoom) * .06; cam.pitch += (anim.pitch - cam.pitch) * .08;
+      cam.lat += (lat - cam.lat) * kf(.3); cam.lon += (lon - cam.lon) * kf(.3);
+      var db = ((tb - cam.brg + 540) % 360) - 180; cam.brg = (cam.brg + db * kf(.12) + 360) % 360;
+      cam.zoom += (anim.zoom - cam.zoom) * kf(.06); cam.pitch += (anim.pitch - cam.pitch) * kf(.08);
       mk.setLngLat([cam.lon, cam.lat]); mk.setRotation(cam.brg); try { auto3d(cam.lat, cam.lon, cam.brg); } catch (e) {}
       if (volg) { var c = [cam.lon, cam.lat]; if (anim.fp) { var rr = cam.brg * Math.PI / 180; c = [cam.lon + Math.sin(rr) * 22 / (111320 * cl), cam.lat + Math.cos(rr) * 22 / 110540]; }
         try { map.jumpTo({ center: c, bearing: anim.noord ? 0 : cam.brg, zoom: cam.zoom, pitch: cam.pitch }); } catch (e) {} }
