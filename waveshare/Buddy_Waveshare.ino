@@ -38,7 +38,8 @@
 #include <time.h>
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
-static const int FW_VERSIE = 132;   // v132: aankomsttijd echt gecentreerd en groter, vlag weg, klok onder de snelheid
+static const int FW_VERSIE = 133;   // v133: kaart ook al vóór de eerste afslag bekend is (meteen na route aanzetten); update via telefoon geeft niet meer na 15 s op
+//   // v132: aankomsttijd echt gecentreerd en groter, vlag weg, klok onder de snelheid
 //   // v131: kaart blijft open tijdens navigatie, aankomst-show, vertraging naast aankomsttijd, open bruggen op de rijbalk, geluid hing niet meer vast
 //   // v130: afslag-balkje liep niet mee op de kaart (afstand werd alleen in het gezicht-scherm uitgerekend); aankomsttijd in het midden
 //   // v129: afslag-balkje kleiner, rijstroken groter, aankomsttijd groot bovenin
@@ -2536,7 +2537,7 @@ static uint8_t *bleHaal(const char *url, size_t &len) {   // v106: wacht tot de 
   while (bnVraagKlaar) vTaskDelay(pdMS_TO_TICKS(20));
   bnId = bnId + 1; if (!bnId) bnId = 1; bnHerhaal = 0; if (bnBuf) { free(bnBuf); bnBuf = nullptr; } bnLen = bnCap = 0; bnSeq = 0;
   strncpy(bnVraag, url, sizeof bnVraag - 1); bnVraag[sizeof bnVraag - 1] = 0; bnLaatst = millis(); bnStaat = 1; bnVraagKlaar = true;
-  while (bnStaat == 1 && millis() - bnLaatst < 15000 && viaTelOk()) vTaskDelay(pdMS_TO_TICKS(20));
+  while (bnStaat == 1 && millis() - bnLaatst < (bnIsOta ? 90000UL : 15000UL) && viaTelOk()) vTaskDelay(pdMS_TO_TICKS(20));   // v133: update (groot bestand) mag langer stilvallen, bijv. als de app even op de achtergrond staat
   if (bnStaat != 2) { logRegel("net via telefoon: %s mislukt", url + (strlen(url) > 40 ? strlen(url) - 40 : 0)); bnStaat = 0; netFoutT = millis(); if (bnBuf) { free(bnBuf); bnBuf = nullptr; } return nullptr; }
   uint8_t *b = bnBuf; bnBuf = nullptr; len = bnLen; bnStaat = 0; netOkT = millis(); return b;
 }
@@ -3388,7 +3389,7 @@ static bool kaartNu() {
   if (!gpsFix) return false;
   uint32_t nu = millis(); static uint32_t houdTot = 0, laatsteOpen = 0;
   if ((int32_t)(kaartGezichtTot - nu) > 0) return false;   // net weggetikt
-  if (eNavC) return true;   // v131: tijdens navigatie blijft de kaart gewoon open (gezichtje zit linksonder); tik = 1 min het gezicht
+  if (eNavC || rtN >= 2) return true;   // v133: ook meteen na route aanzetten (eerst was er nog geen afslag bekend, dus geen kaart en geen knop)   // v131: tijdens navigatie blijft de kaart gewoon open (gezichtje zit linksonder); tik = 1 min het gezicht
   if (eNavC && strchr("LRlrOUA", eNavC) && eNavD > 0 && eNavD < 150) houdTot = nu + 12000;   // v104: open tot 12 s na de afslag (eerst ging hij dicht zodra de app naar de volgende afslag sprong)
   if (!laatsteOpen) laatsteOpen = nu;
   if (eNavC && spdNow() > 20 && nu - laatsteOpen > 240000 && (int32_t)(houdTot - nu) <= 0) houdTot = nu + 10000;   // v104: tussendoor elke 4 min even laten zien waar je bent
@@ -3417,7 +3418,7 @@ static void drawBanen(float cy) {   // v115: rijstroken als vakjes, de goede wit
 }
 static void drawKaartKnop() {   // v110: bovenop alles, ook als er genavigeerd wordt (dan iets lager, onder de pijl)
   if (!rtN || kaartNu() || menuOpen || venster || spel) return;
-  if (eNavC) {   // v126: tijdens navigatie een klein kaarticoontje rechts (niet over de ogen)
+  if (eNavC || rtN >= 2) {   // v133 (v126): tijdens navigatie een klein kaarticoontje rechts (niet over de ogen)
     float cx = 212, cy = 120; boxAdd(cx - 16, cy - 16, cx + 16, cy + 16); circle(cx, cy, 14, 0x0A4E); frame->drawCircle(X(cx), Y(cy), S(14), 0x5DFF);
     triF(cx - 8, cy - 6, cx - 3, cy - 8, cx - 3, cy + 6, 0x7FF0); triF(cx - 8, cy - 6, cx - 3, cy + 6, cx - 8, cy + 8, 0x7FF0);   // opgevouwen kaartje
     triF(cx - 3, cy - 8, cx + 3, cy - 6, cx + 3, cy + 8, 0xC7FF); triF(cx - 3, cy - 8, cx + 3, cy + 8, cx - 3, cy + 6, 0xC7FF);
@@ -4280,7 +4281,7 @@ void handleTouch(){
      else if (spel) spelTik(lX, lY);   // v93
      else if (menuOpen) menuKies(lX, lY);
      else if ((gagAct == 2 && g_r > 0 && !belPrik) || (gagAct == 63 && !g_b && !belPrik)) { belPrik = true; laatsteActie = now; vriendPlus(1); }   // v125: tik op de bel terwijl hij blaast = PATS
-     else if (rtN && eNavC && !kaartNu() && fabsf(lX - 212.0f) < 30.0f && fabsf(lY - 120.0f) < 34.0f) { kaartStand = 1; kaartGezichtTot = 0; playGeluid(GL_PLING); logRegel("kaarticoon getikt (%.0f,%.0f) gps=%d", lX, lY, (int)gpsFix); }   // v126
+     else if (rtN >= 2 && !kaartNu() && fabsf(lX - 212.0f) < 30.0f && fabsf(lY - 120.0f) < 34.0f) { kaartStand = 1; kaartGezichtTot = 0; playGeluid(GL_PLING); logRegel("kaarticoon getikt (%.0f,%.0f) gps=%d", lX, lY, (int)gpsFix); }   // v126
      else if (timerAlarmN) { timerAlarmN = 0; timerTot = 0; startGag(38); gagMsg = "Eet smakelijk!"; }   // v86: alarm uit
      else if (kaartNu()) { kaartStand = 0; kaartGezichtTot = now + 60000; }   // v76: tik op de kaart = terug naar het gezicht
      else if (rtN && lY < (eNavC ? 108.0f : 72.0f) && fabsf(lX - 120.0f) < 70.0f) { kaartStand = 1; kaartGezichtTot = 0; logRegel("KAART getikt (%.0f,%.0f) gps=%d", lX, lY, (int)gpsFix); }   // v76: tik op KAART bovenin = kaart (v109: groter vlak)

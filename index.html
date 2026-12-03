@@ -5622,7 +5622,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     if (logs.length > 500) logs.splice(0, logs.length - 500);
     if (Date.now() - logSave > 4000) { logSave = Date.now(); try { localStorage.setItem(LOGKEY, JSON.stringify(logs)); } catch (e) {} }
   }
-  var VERSION = 'v227';
+  var VERSION = 'v228';
   $('verTxt').textContent = 'Buddy ' + VERSION;
   lg('start ' + VERSION);
   function sampleLog(acc) {
@@ -9844,6 +9844,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
   /* ---------- v193: changelog onder Meer ---------- */
   (function () {
     var LOG = [
+      ['v228', '1 dec', ['Buddy+ (v133): kaart werkt meteen na het aanzetten van de route (ook vóór de eerste afslag), en een update via de telefoon geeft niet meer op als de app even op de achtergrond staat']],
       ['v227', '30 nov', ['Buddy+ (v132): aankomsttijd groot en echt in het midden bovenin (vlaggetje en zwarte balk weg), km eronder, en een klok onder je snelheid']],
       ['v226', '30 nov', ['Berichten naar Buddy+ gaan niet meer verloren als de verbinding even bezig is (wachtrij)', 'Open bruggen op je route staan als paars bolletje op de rijbalk (app en Buddy+)', 'Buddy+ (v131): kaart blijft open zolang je navigeert (tik = 1 min het gezicht), finish-show bij aankomst met rittijd en hoeveel eerder/later dan gepland, rood +5 naast de aankomsttijd als je door file later bent, geluid hing niet meer vast']],
       ['v225', '29 nov', ['Live-verbinding sprong elke seconde aan/uit als Buddy op twee plekken open stond (bijv. app + tabblad met hetzelfde account); nu wacht de tweede netjes', 'Rit-check bij wegvallen van Buddy+ draait nog maar 1x tegelijk (logboek liep vol)', 'Buddy+ (v130): het groene afslag-balkje liep niet mee zolang de kaart open stond (bleef op 140 m hangen); nu wel. Aankomsttijd netjes in het midden']],
