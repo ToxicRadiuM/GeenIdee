@@ -1012,6 +1012,7 @@ body.car.kaartrij #rijAfslagR { font-size: 13px; opacity: .75; }
 body.car.kaartrij #rijStroken { order: 8; flex-basis: auto; align-self: center; gap: 3px; margin-right: 2px; }
 body.car.kaartrij #rijStroken span { min-width: 18px; padding: 0 3px; font-size: 12px; line-height: 18px; border-radius: 5px; background: rgba(255,255,255,.12); color: rgba(255,255,255,.45); }
 body.car.kaartrij #rijStroken span.ok { background: #fff; color: #111; }
+body.car.kaartrij #rijStroken.groot { gap: 5px; } body.car.kaartrij #rijStroken.groot span { min-width: 34px; font-size: 22px; line-height: 32px; border-radius: 8px; padding: 0 4px; }   /* v232: vlak voor de afslag grote rijstroken */
 body.car.kaartrij #rijBalk.hor { position: relative !important; inset: auto !important; top: auto !important; bottom: auto !important; left: auto !important; right: auto !important; transform: none !important; order: 9; flex: 1 1 140px; width: auto !important; height: 26px; margin: 0; align-self: center; }
 body.car.kaartrij #rijBalk.hor #rbBaan { left: 12px; right: 8px; top: 11px; height: 3px; background: #4aa8ff; }
 body.car.kaartrij #rijBalk.hor .rbPunt { width: 20px; height: 20px; margin-left: -10px; top: -9px; font-size: 10px; line-height: 16px; border-width: 2px; }
@@ -1249,6 +1250,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
       <div class="limitrow"><label for="scLicht">Helderheid</label><input type="range" id="scLicht" min="10" max="100" step="5" value="65"></div>
       <div class="limitrow"><label for="scVol">Volume</label><input type="range" id="scVol" min="0" max="100" step="5" value="80"></div>
       <div class="limitrow"><label for="scRand">Rand om het scherm</label><select id="scRand"><option value="0" selected>🌅 Kleurt mee met de lucht (op tafel)</option><option value="1">⚫ Geen rand</option><option value="2">🌈 Regenboog</option><option value="3">🔴 KITT (Knight Rider)</option><option value="4">💙 Ademen</option><option value="5">⭕ Vaste kleur (oogkleur)</option></select></div>
+      <div class="limitrow"><label for="scWek">Wekker</label><input id="scWek" type="time" style="max-width:130px"> <button id="scWekUit" type="button" class="btn" style="padding:4px 10px">uit</button></div>
       <div class="limitrow"><label for="scFps">FPS-teller</label><select id="scFps"><option value="0" selected>Uit</option><option value="1">Aan (bovenin het scherm)</option></select></div>
       <div class="limitrow"><label for="scHoed">Hoedjes</label><select id="scHoed"><option value="1" selected>🎩 Alle (feestdagen, muts bij vorst, zonnebril)</option><option value="2">🎉 Alleen feestdagen</option><option value="0">🚫 Geen hoedjes</option></select></div>
       <div class="limitrow"><label for="scAnim">Animaties</label><select id="scAnim"><option value="2">Rustig</option><option value="1" selected>Normaal</option><option value="0.5">Veel</option></select></div>
@@ -1940,6 +1942,8 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     setTimeout(function () { ritCheckBezig[reden] = 0; var ja = false; try { ja = nogSteeds(); } catch (e) {} if (ja) ritAutoKlaar(reden, 90); else lg('rit loopt door (' + reden + ' was maar even)'); }, 90000);
   }
   window.__ritAutoKlaar = function (reden, minStil, nogSteeds) { ritAutoKlaarLater(reden, nogSteeds || function () { return true; }); };
+  document.addEventListener('visibilitychange', function () { try { if (window.__scStuur) window.__scStuur('APPV:' + (document.hidden ? 0 : 1)); } catch (e) {} });   /* v232: Buddy+ haalt updates alleen als de app in beeld is */
+  (function () { var gezien = {}; setInterval(function () { try { var L = window.__live || {}, nu = Date.now(); Object.keys(L).forEach(function (k) { var b = L[k]; if (!b || (b.v || 0) < 20) return; if (!gezien[k] || nu - gezien[k] > 45 * 60e3) { if (gezien[k] !== undefined || nu - (window.__appStart || nu) > 60e3) { if (window.__scStuur) window.__scStuur('GRIJ:' + String(b.n || 'Collega').normalize('NFD').replace(/[^\x20-\x7e]/g, '').slice(0, 14)); } } gezien[k] = nu; }); } catch (e) {} }, 15000); window.__appStart = Date.now(); })();   /* v232: collega gaat rijden -> Buddy+ laat een autootje voorbij rijden */
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') ritAutoKlaarLater('app dicht', function () { return document.hidden; }); });
   (function () { var wegT = 0, tel0 = 0; document.addEventListener('visibilitychange', function () {   /* v182: hoe ging het op de achtergrond? */
     if (document.hidden) { wegT = Date.now(); tel0 = window.__gpsTel || 0; } else if (wegT) { var sec = Math.round((Date.now() - wegT) / 1000); if (sec > 20) lg('achtergrond: ' + sec + ' s weg, ' + ((window.__gpsTel || 0) - tel0) + ' GPS-punten ontvangen'); wegT = 0; } }); })();
@@ -5634,7 +5638,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     if (logs.length > 500) logs.splice(0, logs.length - 500);
     if (Date.now() - logSave > 4000) { logSave = Date.now(); try { localStorage.setItem(LOGKEY, JSON.stringify(logs)); } catch (e) {} }
   }
-  var VERSION = 'v230';
+  var VERSION = 'v232';
   $('verTxt').textContent = 'Buddy ' + VERSION;
   lg('start ' + VERSION);
   function sampleLog(acc) {
@@ -7178,7 +7182,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     try { localStorage.setItem(PARKKEY, JSON.stringify(park)); } catch (e) {}
     var p0 = park;
     placeOf(lat, lon).then(function (pl) { if (park === p0 && pl) { park.p = pl; try { localStorage.setItem(PARKKEY, JSON.stringify(park)); } catch (e) {} parkToon(); } });
-    parkToon(); lg('parkeerplek onthouden');
+    parkToon(); lg('parkeerplek onthouden'); try { if (window.__scStuur) window.__scStuur('PARK:' + park.lat + ',' + park.lon); } catch (e) {}   /* v232: Buddy+ weet waar de auto staat */
   }
   function parkToon() {
     var el = $('parkStat'); if (!el) return;
@@ -7298,8 +7302,20 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     var km = 0, st = 0, nj = 0; l.forEach(function (r) { km += r.km; st += r.stijl; nj += r.netjes; });
     return 'Deze week: ' + l.length + ' ritten, ' + Math.round(km) + ' km, gemiddelde rijstijl ' + Math.round(st / l.length) + (nj ? ', ' + nj + '× netjes langs een flitser' : '') + '.';
   }
+  function ritWeekToon(el) {   /* v232: ritoverzicht per week: km per week (8 weken), gem. snelheid, netjes langs flitsers */
+    var box = $('ritWeek'); if (!box) { box = document.createElement('div'); box.id = 'ritWeek'; box.style.cssText = 'margin:8px 0 12px;padding:10px 12px;border-radius:14px;background:rgba(127,127,127,.12)'; el.parentNode.insertBefore(box, el); }
+    var wkNr = function (t) { return Math.floor((t / 864e5 + 3) / 7); }, nu = wkNr(Date.now()), W = [];
+    for (var i = 7; i >= 0; i--) W.push({ w: nu - i, km: 0, min: 0, nt: 0, n: 0 });
+    ritten.forEach(function (r) { if (!r || !r.t0) return; var x = W[wkNr(r.t0) - (nu - 7)]; if (!x) return; x.km += +r.km || 0; x.min += +r.min || 0; x.nt += +r.netjes || 0; x.n++; });
+    var max = Math.max.apply(null, W.map(function (x) { return x.km; }).concat([1])), d = W[7];
+    var h = '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px"><b>Deze week</b><span style="opacity:.75;font-size:13px">' + Math.round(d.km) + ' km · ' + d.n + ' ritten' + (d.min ? ' · gem ' + Math.round(d.km / (d.min / 60)) + ' km/u' : '') + (d.nt ? ' · ' + d.nt + '× netjes langs flitser' : '') + '</span></div>';
+    h += '<div style="display:flex;align-items:flex-end;gap:6px;height:70px">';
+    W.forEach(function (x, i) { var hh = Math.max(2, Math.round(x.km / max * 62)); h += '<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px"><span style="font-size:10px;opacity:.7">' + (x.km ? Math.round(x.km) : '') + '</span><div style="width:100%;height:' + hh + 'px;border-radius:4px;background:' + (i === 7 ? '#0a84ff' : 'rgba(10,132,255,.4)') + '"></div></div>'; });
+    h += '</div><div style="display:flex;gap:6px;margin-top:3px">' + W.map(function (x, i) { return '<span style="flex:1;text-align:center;font-size:10px;opacity:.6">' + (i === 7 ? 'nu' : '-' + (7 - i)) + '</span>'; }).join('') + '</div>';
+    box.innerHTML = h;
+  }
   function ritToon() {
-    var el = $('ritLijst'); if (!el) return;
+    var el = $('ritLijst'); if (!el) return; try { ritWeekToon(el); } catch (e) {}
     while (el.firstChild) el.removeChild(el.firstChild);
     var l = ritten.slice(-5).reverse();
     if (!l.length) { var p = document.createElement('li'); p.textContent = 'Nog geen ritten. Rij een stukje met de telefoon-GPS aan.'; el.appendChild(p); }
@@ -9096,7 +9112,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
     /* v77: instellingen + outfit naar het schermpje */
     var SCKEY = 'dashboardmaatje-scherm-v1', sc = { l: 65, v: 80, a: '1', w: '1' };
     try { var sc0 = JSON.parse(localStorage.getItem(SCKEY)); if (sc0) sc = sc0; } catch (e) {}
-    $('scLicht').value = sc.l; $('scVol').value = sc.v; $('scAnim').value = sc.a; $('scWarn').value = sc.w == null ? '1' : sc.w; $('scRand').value = sc.r || '0'; $('scHoed').value = sc.h == null ? '1' : sc.h; $('scFps').value = sc.f || '0';
+    $('scLicht').value = sc.l; $('scVol').value = sc.v; $('scAnim').value = sc.a; $('scWarn').value = sc.w == null ? '1' : sc.w; $('scRand').value = sc.r || '0'; $('scHoed').value = sc.h == null ? '1' : sc.h; $('scFps').value = sc.f || '0'; $('scWek').value = sc.wk || '';
     /* v168: internet doorgeven aan Buddy+ (geen hotspot nodig). Buddy+ vraagt een adres, wij halen het op en sturen het in stukjes terug. */
     var nqId = null, nqUrl = '', netJob = null, netQ = [], pompT = 0, pompStuurT = 0, grootStuk = 500, netFout = 0;
     function netHaal(id, url) {
@@ -9135,8 +9151,9 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
       return st.reduce(function (pr, x) { return pr.then(function () { return rx.writeValueWithoutResponse ? rx.writeValueWithoutResponse(x) : rx.writeValue(x); }); }, Promise.resolve());
     }
     var scT = null;
-    function stuurInst() { clearTimeout(scT); scT = setTimeout(function () { if (!rx) return; bezig = true; stuurTekst('SET:l=' + sc.l + ';v=' + sc.v + ';a=' + sc.a + ';w=' + (sc.w == null ? '1' : sc.w) + ';r=' + (sc.r || '0') + ';h=' + (sc.h == null ? '1' : sc.h) + ';f=' + (sc.f || '0') + ';o=' + (typeof huidigOutfit === 'function' ? huidigOutfit() : 'geen')).catch(function () {}).then(function () { bezig = false; }); }, 400); }
-    ['scLicht', 'scVol', 'scAnim', 'scWarn', 'scRand', 'scHoed', 'scFps'].forEach(function (id) { $(id).addEventListener('change', function () { sc.l = +$('scLicht').value; sc.v = +$('scVol').value; sc.a = $('scAnim').value; sc.w = $('scWarn').value; sc.r = $('scRand').value; sc.h = $('scHoed').value; sc.f = $('scFps').value; try { localStorage.setItem(SCKEY, JSON.stringify(sc)); } catch (e) {} stuurInst(); }); });
+    function stuurInst() { clearTimeout(scT); scT = setTimeout(function () { if (!rx) return; bezig = true; stuurTekst('SET:l=' + sc.l + ';v=' + sc.v + ';a=' + sc.a + ';w=' + (sc.w == null ? '1' : sc.w) + ';r=' + (sc.r || '0') + ';h=' + (sc.h == null ? '1' : sc.h) + ';f=' + (sc.f || '0') + ';wk=' + (sc.wk ? sc.wk.replace(':', '') : '-1') + ';o=' + (typeof huidigOutfit === 'function' ? huidigOutfit() : 'geen')).catch(function () {}).then(function () { bezig = false; }); }, 400); }
+    $('scWekUit').addEventListener('click', function () { $('scWek').value = ''; $('scWek').dispatchEvent(new Event('change')); });   /* v232 */
+    ['scLicht', 'scVol', 'scAnim', 'scWarn', 'scRand', 'scHoed', 'scFps', 'scWek'].forEach(function (id) { $(id).addEventListener('change', function () { sc.l = +$('scLicht').value; sc.v = +$('scVol').value; sc.a = $('scAnim').value; sc.w = $('scWarn').value; sc.r = $('scRand').value; sc.h = $('scHoed').value; sc.f = $('scFps').value; sc.wk = $('scWek').value || ''; try { localStorage.setItem(SCKEY, JSON.stringify(sc)); } catch (e) {} stuurInst(); }); });
     window.__scStuur = function () { stuurInst(); setTimeout(persStuur, 900); };
     window.__scDoe = function (t) { if (rx) klein('DOE:' + t); };
     window.__scStuur = function (t) { if (rx) klein(t); };
@@ -9858,6 +9875,8 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
   /* ---------- v193: changelog onder Meer ---------- */
   (function () {
     var LOG = [
+      ['v232', '6 dec', ['Rijstroken worden groot vlak voor de afslag (laatste 700 m)', 'Ritten: overzicht per week met km, ritten, gemiddelde snelheid en flitsers', 'Buddy+: wekker instellen onder Buddy+', 'Buddy+ (v138): oppakken = hij kijkt omhoog, neerzetten = plofje; \'s avonds 3x tikken = welterusten; garnaaltje in een aquarium dat je voert; bezempje; autootje als een collega gaat rijden; pijltje naar je auto als je hem meeneemt; updates alleen als de app in beeld is (minder mislukte updates)']],
+      ['v231', '6 dec', ['Buddy+ (v137): staat hij binnen of stil, dan geen snelheidsbord meer door een schokkerige GPS; pas als je echt rijdt komt het bord terug']],
       ['v230', '3 dec', ['Kaart in de app loopt nu op 60 beelden per seconde (was 33, dat haperde)', 'Geen rare afrit meer van de snelweg om er 1 km later weer op te gaan (bv. A59): zo\'n lus wordt nu ook herkend als het "voeg in" heet', 'Met een route aan: alleen nog waarschuwen voor flitsers die op je route staan (app en Buddy+)', 'Buddy+ (v136): kaart veel vloeiender (alleen wegen in de buurt, elk punt 1x uitrekenen, minder rondjes), logboek schrijven op de achtergrond zodat het beeld niet meer hapert, en een fps-teller die je onder Buddy+ aan kunt zetten']],
       ['v229', '3 dec', ['Je autootje rijdt tijdens navigatie netjes op de blauwe lijn', 'Autootjes van de groep glijden vloeiend in plaats van te schokken', 'Overpass-server maps.mail.ru eruit (faalde vrijwel altijd)', 'Buddy+ ziet nu ook groepsmaatjes binnen 5 km (niet alleen die live verbonden zijn)', 'Naamkaartje van een collega zweeft niet meer weg van zijn auto', 'Buddy+ (v135): rode file-balk met afstand en minuten ook op de kaart, bovenop alles', 'Routekeuze: eerst de routes over de snelweg (nu ook vaker via de A2); een pontje alleen als het minstens 15 minuten sneller is, en dan als laatste optie (hooguit 1)', 'Buddy+ (v134): als de wifi geen internet geeft gaat alles meteen via de telefoon (eerst 15 s wachten per keer, en dan vaak mislukt)']],
       ['v228', '1 dec', ['Buddy+ (v133): kaart werkt meteen na het aanzetten van de route (ook vóór de eerste afslag), en een update via de telefoon geeft niet meer op als de app even op de achtergrond staat']],
@@ -11618,7 +11637,7 @@ body.car.slip #rijKaart::before { left: 0; } body.car.slip #rijKaart::after { ri
       var rest = 0; try { var g = N.geom, i0 = Math.max(0, N.van || 0); for (var i = i0 + 1; i < g.length; i++) rest += gdist(g[i - 1].lat, g[i - 1].lon, g[i].lat, g[i].lon); } catch (e) { rest = N.dist || 0; }
       var min = Math.round(rest / Math.max(1, N.dist || rest) * (N.dur || 0) / 60), aank = new Date(Date.now() + min * 60e3);
       $('rijAfslagR').textContent = (rest / 1000).toFixed(rest < 10000 ? 1 : 0).replace('.', ',') + ' km · ' + ('0' + aank.getHours()).slice(-2) + ':' + ('0' + aank.getMinutes()).slice(-2);
-      var sk = $('rijStroken'), ln = st0.lanes; if (ln && d < 1500) { var PIJL = { left: '↰', 'slight left': '↖', 'sharp left': '↰', right: '↱', 'slight right': '↗', 'sharp right': '↱', straight: '↑', uturn: '↶', none: '↑' }; sk.textContent = ''; ln.forEach(function (l) { var e = document.createElement('span'); e.className = l.v ? 'ok' : ''; e.textContent = (l.i || 'none').split(',').map(function (x) { return PIJL[x] || '↑'; }).join(''); sk.appendChild(e); }); sk.hidden = false; } else sk.hidden = true;
+      var sk = $('rijStroken'), ln = st0.lanes; if (sk) sk.classList.toggle('groot', !!ln && d < 700); if (ln && d < 1500) { var PIJL = { left: '↰', 'slight left': '↖', 'sharp left': '↰', right: '↱', 'slight right': '↗', 'sharp right': '↱', straight: '↑', uturn: '↶', none: '↑' }; sk.textContent = ''; ln.forEach(function (l) { var e = document.createElement('span'); e.className = l.v ? 'ok' : ''; e.textContent = (l.i || 'none').split(',').map(function (x) { return PIJL[x] || '↑'; }).join(''); sk.appendChild(e); }); sk.hidden = false; } else sk.hidden = true;
       b.hidden = false;
     }
     var zoekT = null, FAVKEY = 'dashboardmaatje-fav-v1', zetFav = null;   /* v137: Thuis, Werk en je laatste bestemmingen */

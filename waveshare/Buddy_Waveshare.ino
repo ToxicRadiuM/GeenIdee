@@ -38,7 +38,9 @@
 #include <time.h>
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
-static const int FW_VERSIE = 136;   // v136 ook: logboek schrijven gebeurt op de achtergrond (flash-schrijven liet het beeld even haperen), fps-teller aan te zetten in de app, flitsers alleen op je route
+static const int FW_VERSIE = 138;   // v138: oppakken/neerzetten, welterusten (3x tikken 's avonds), wekker, garnaaltje voeren, bezempje, collega gaat rijden, parkeerplek, update alleen met de app in beeld, tekentijd per onderdeel in het logboek
+//   // v137: binnen/stilstaan geen snelheidsbord meer door GPS-ruis (robotmodus pas uit als je echt rijdt)
+//   // v136 ook: logboek schrijven gebeurt op de achtergrond (flash-schrijven liet het beeld even haperen), fps-teller aan te zetten in de app, flitsers alleen op je route
 //   // v136: kaart veel sneller: alleen wegen in de buurt, elk punt 1x uitrekenen, dicht op elkaar liggende punten overslaan, minder rondjes
 //   // v135: file-balk (hoe ver en hoeveel minuten) ook op de kaart, bovenop alles, onder de aankomsttijd
 //   // v134: wifi zonder werkend internet? 10 min overslaan en meteen via de telefoon (scheelt 15 s wachten per keer)
@@ -89,7 +91,8 @@ static float gRefX = 0, gRefY = 0, gRefZ = 1; static bool gRefOk = false; static
 static char robotTxt[40] = "";
 static volatile float wxTemp = -99; static volatile int wxCode = -1, wxRegenOver = -1; static volatile uint32_t wxT = 0;
 static bool wxVers();
-static bool toonFps = false;   // v136: fps-teller bovenin (aan te zetten in de app)
+static bool toonFps = false; static bool optilNieuw = false, plofNieuw = false; static int wekMin = -1; static bool appZicht = true; static char grijNaam[16] = ""; static float parkLat = 0, parkLon = 0;   // v138
+static float tekFace = 0, tekRand = 0, tekRest = 0;   // v138: tekentijd per onderdeel (ms)   // v136: fps-teller bovenin (aan te zetten in de app)
 static uint8_t hoedStand = 1;   // v128: 1 alle hoedjes (feest + weer + jarige collega), 2 alleen feestdagen, 0 nooit
 static bool robotModus = false; static uint8_t randStijl = 0;   // v122: 0 lucht (op tafel), 1 geen, 2 regenboog, 3 KITT, 4 ademen, 5 vaste kleur (oogkleur)
 static bool klokOk(); static void lokaleTijd(int &hh, int &mm);   // v47: stilstaan = gewoon een mini-robotje (geen snelheid/bord), rijden = alles terug
@@ -1284,6 +1287,9 @@ static void parsePhone(char *line) {
       maten[n].lat = strtof(q, &q); if (*q != ',') break; maten[n].lon = strtof(q + 1, &q); n++; if (*q == ';') q++; else break; }
     matenN = n; matenT = millis(); return; }
   if (pinOk && !strncmp(line, "XP:", 3)) { int f = 0, n = 0, l = 0; if (sscanf(line + 3, "%d|%d|%d", &f, &n, &l) >= 2) { xpFrac = constrain(f, 0, 1000); xpN = n; xpLv = l; xpTot = millis() + 2600; } return; }   // v120: XP:frac(0-1000)|+n|level
+  if (pinOk && !strncmp(line, "APPV:", 5)) { appZicht = line[5] == '1'; return; }   // v138: staat de app op het scherm? (update alleen dan)
+  if (pinOk && !strncmp(line, "GRIJ:", 5)) { strncpy(grijNaam, line + 5, sizeof grijNaam - 1); grijNaam[sizeof grijNaam - 1] = 0; return; }   // v138: collega gaat rijden
+  if (pinOk && !strncmp(line, "PARK:", 5)) { parkLat = atof(line + 5); const char *q = strchr(line, ','); parkLon = q ? atof(q + 1) : 0; return; }   // v138: parkeerplek
   if (pinOk && !strncmp(line, "RANG:", 5)) { rangNieuw = atoi(line + 5); logRegel("groep: nu plek %d", rangNieuw); return; }   // v128: gestegen op de ranglijst
   if (pinOk && !strncmp(line, "BRIEF:", 6)) { strncpy(briefNaam, line + 6, sizeof briefNaam - 1); briefNaam[sizeof briefNaam - 1] = 0; return; }   // v128: iemand zwaaide
   if (pinOk && !strncmp(line, "RK:", 3)) { raketTot = line[3] == 'X' ? 0 : millis() + 2000; if (raketTot) playGeluid(GL_PLING); return; }   // v119: raket komt eraan
@@ -1374,6 +1380,7 @@ static void parsePhone(char *line) {
       else if (tok[0] == 'v' && tok[1] == '=') setVol = atoi(tok + 2);
       else if (tok[0] == 'a' && tok[1] == '=') { float f = atof(tok + 2); if (f > .2f && f < 5) animFactor = f; }
       else if (tok[0] == 'w' && tok[1] == '=') setWarn = atoi(tok + 2) ? 1 : 0;   // v39: waarschuwen bij ruim te hard
+      else if (tok[0] == 'w' && tok[1] == 'k' && tok[2] == '=') { int w = atoi(tok + 3); int m = w < 0 ? -1 : (w / 100) * 60 + w % 100; if (m != wekMin) { wekMin = m; buddyPrefs.putInt("wek", m); } }   // v138: wekker (HHMM, -1 = uit)
       else if (tok[0] == 'f' && tok[1] == '=') { toonFps = atoi(tok + 2) == 1; }   // v136
       else if (tok[0] == 'h' && tok[1] == '=') { int h = constrain(atoi(tok + 2), 0, 2); if (h != hoedStand) { hoedStand = h; buddyPrefs.putUChar("hoed", h); } }   // v128
       else if (tok[0] == 'r' && tok[1] == '=') { int rs = constrain(atoi(tok + 2), 0, 5); if (rs != randStijl) { randStijl = rs; buddyPrefs.putUChar("rand", rs); } }   // v122: rand om het scherm
@@ -1530,6 +1537,9 @@ static void imuStep(float dt) {
   if (schok > .035f) laatsteBeweging = millis();
   if (schok > .22f) laatsteDeur = millis();
   if (schok > laatsteSchok) laatsteSchok = schok;   // v48: voor schudden (robotStap leest en wist)
+  { static bool op = false; static uint32_t opT = 0, rustT = 0; uint32_t nu = millis();   // v138: opgepakt? dan kijkt hij omhoog; weer neergezet = plofje
+    if (!op && schok > .3f && (!opT || nu - opT > 20000)) { op = true; opT = nu; rustT = 0; optilNieuw = true; }
+    else if (op) { if (schok < .04f) { if (!rustT) rustT = nu; else if (nu - rustT > 1200) { op = false; plofNieuw = true; } } else rustT = 0; if (nu - opT > 30000) op = false; } }
 }
 
 // ===================== v19: rond menu (lang drukken) =====================
@@ -1800,6 +1810,13 @@ static const GagDef GAGS[] = {
   {12.0f, G_IDLE, EXCITED, "Prik de bellen! Tik erop!"},                // 127 v128 bellen prikken (tikken)
   {14.0f, G_IDLE, FOCUSED, "Vissen! Tik als de dobber zakt."},          // 128 v128 vissen (tikken)
   {10.0f, G_IDLE, EXCITED, "Steen, papier, schaar!"},                   // 129 v128 tik links/midden/rechts
+  {2.5f, 0, STARTLED, "Hé! Waar gaan we heen?"},                         // 130 v138 opgepakt: kijkt omhoog
+  {2.0f, 0, HAPPY, "Plof! Hier sta ik goed."},                            // 131 v138 neergezet
+  {7.0f, 0, SLEEPY, "Welterusten! Slaap lekker."},                       // 132 v138 welterusten (3x tikken 's avonds)
+  {12.0f, 0, EXCITED, "Goeiemorgen! Opstaan!"},                          // 133 v138 wekker
+  {10.0f, G_IDLE, LOVE, "Mijn garnaaltje! Tik om te voeren."},           // 134 v138 garnaaltje
+  {6.0f, G_IDLE, FOCUSED, "Even poetsen..."},                            // 135 v138 bezempje
+  {5.0f, 0, EXCITED, "Daar gaat een collega!"},                          // 136 v138 collega gaat rijden
 };
 static constexpr int GAG_N = sizeof(GAGS) / sizeof(GAGS[0]);
 static inline void gdir(float x, float y) { tgx = x; tgy = y; nextGaze = t + .3f; }
@@ -1888,12 +1905,14 @@ static void startGag(int k) {
   gagAct = k; gagT0 = t; gagMood = GAGS[k].mood; gagMsg = GAGS[k].msg; g_b = false; belPrik = false; g_nn = 0; g_r = 0; if (k >= 127 && k <= 129) { g_mask = 0; g_score = 0; g_keus = -1; g_fx = 3 + random(40) / 10.f; }   // v128
 }
 static void belPos(int i, float tt, float &x, float &y) { x = 46 + fmodf(i * 47 + tt * (14 + i * 3), 148); y = 210 - fmodf(tt * (20 + i * 4) + i * 33, 180); }   // v128: zwevende bellen
+static void vriendPlus(int d);   // v138
 static bool gagTik(float x, float y) {   // v128: tikken tijdens een speel-trucje. true = tik gebruikt
   float tt = t - gagT0;
   if (gagAct == 127) { for (int i = 0; i < 6; i++) { if (g_mask & (1 << i)) continue; float bx, by; belPos(i, tt, bx, by); if (fabsf(x - bx) < 22 && fabsf(y - by) < 22) { g_mask |= 1 << i; g_score++; playGeluid(GL_TOK); burstAt(bx, by, 6); return true; } } return true; }
   if (gagAct == 128) { if (g_nn) return true; if (tt >= g_fx && tt < g_fx + 1.3f) { g_nn = 1; gagMood = EXCITED; gagMsg = random(2) ? "Beet! Een vis van wel 5 cm!" : "Gevangen! Een oude laars..."; playGeluid(GL_TADA); }
     else { gagMsg = "Te vroeg! Wachten..."; g_fx = tt + 1.5f + random(30) / 10.f; } return true; }
   if (gagAct == 129) { if (g_keus < 0 && tt < 6.5f) { g_keus = x < 90 ? 0 : x < 150 ? 1 : 2; playGeluid(GL_PLING); } return true; }
+  if (gagAct == 134) { if (!g_b) { g_b = true; g_fx = tt; time_t tn = time(nullptr); if (tn > 1700000000) buddyPrefs.putUInt("voerE", (uint32_t)tn); gagMood = HAPPY; gagMsg = "Smikkelen! Dankjewel!"; playGeluid(GL_PLING); vriendPlus(1); } return true; }   // v138: voeren
   return false; }
 static void dagKlus() {   // v128: 1x per minuut: week-teller, plantje, samen-verjaardag
   static uint32_t laatst = 0; if (laatst && millis() - laatst < 60000) return; laatst = millis();
@@ -1913,6 +1932,10 @@ static void gagStep(float dt) {
     static float hmT = 0; if (t > hmT) { hmT = t + frand(7, 15); static const char *HM[6] = {"hmhm", "ja ja", "o ja?", "echt?!", "snap ik", "goh!"}; hmhmTxt = HM[random(6)]; hmhmTot = millis() + 1600; } }
   float v = spdNow();
   dagKlus();   // v128
+  if (optilNieuw) { optilNieuw = false; if (robotModus && gagAct < 0 && !menuOpen && !venster && !spel) startGag(130); }   // v138
+  if (plofNieuw) { plofNieuw = false; if (robotModus && (gagAct < 0 || gagAct == 130) && !menuOpen && !venster && !spel) startGag(131); }
+  { static int wekDag = -1; if (wekMin >= 0 && klokOk()) { time_t tn = time(nullptr); struct tm tv; localtime_r(&tn, &tv); int nuM = tv.tm_hour * 60 + tv.tm_min, dg = tv.tm_yday;   // v138: wekker
+      if (nuM >= wekMin && nuM < wekMin + 10 && wekDag != dg) { wekDag = dg; slaapt = false; laatsteActie = millis(); if (!menuOpen && !venster && !spel) startGag(133); logRegel("wekker: %02d:%02d", wekMin / 60, wekMin % 60); } } }
   if (v < 1) { if (!g_stilVan) g_stilVan = millis(); } else g_stilVan = 0;   // v127: hoe lang staan we al stil?
   uint32_t stilDuur = g_stilVan ? millis() - g_stilVan : 0;
   if (gagAct < 0) {
@@ -1941,7 +1964,7 @@ static void gagStep(float dt) {
         if (k == 111 && !kerst) continue;
         if (k == 112 && (robotModus || telDichtbij() || tripActief)) continue;   // waakhond: auto geparkeerd en jij bent weg
         if (k == 113 && klokOk()) { int hh, m2; lokaleTijd(hh, m2); if (hh >= 7 && hh < 19) continue; }   // dromen: 's avonds
-        if (k == 114 || (k >= 123 && k <= 126) || k == 121) continue;   // v128: deze komen alleen op hun eigen moment (hieronder)
+        if (k == 114 || (k >= 123 && k <= 126) || k == 121 || (k >= 130 && k <= 133) || k == 136) continue;   // v138: alleen op hun eigen moment   // v128: deze komen alleen op hun eigen moment (hieronder)
         if (k == 120 || k == 119) { int hh = 12, m2 = 0; if (klokOk()) lokaleTijd(hh, m2); bool nacht = hh >= 23 || hh < 5; if ((k == 120) != nacht) continue; }
         if (k == 122 && !(wxVers() && wxRegenOver >= 0 && wxRegenOver <= 30)) continue; }                               // collega: alleen als er echt een in de buurt is (hieronder)
       if (!gagOntgrendeld(k)) continue;   // v42: sommige trucjes leert hij pas na genoeg km samen
@@ -1975,7 +1998,8 @@ static void gagStep(float dt) {
       else if (kl && tv.tm_hour >= 6 && tv.tm_hour < 11 && ochtendDag != dagId) { ochtendDag = dagId; k = 121; }
       else if (kl && tv.tm_wday == 5 && tv.tm_hour >= 15 && tv.tm_hour < 22 && vrijDag != dagId) { vrijDag = dagId; k = 123; snprintf(g_buf, sizeof g_buf, "Deze week: %d km in %d ritten!", (int)lroundf(wkKm), wkRit); }
       else if (samenMnd > 0 && feestDag != dagId) { feestDag = dagId; k = 126; if (samenMnd % 12 == 0) snprintf(g_buf, sizeof g_buf, "Hoera! %d jaar samen!", samenMnd / 12); else snprintf(g_buf, sizeof g_buf, "Hoera! %d maand%s samen!", samenMnd, samenMnd == 1 ? "" : "en"); } }
-    if (k == 114 || k == 123 || k == 124 || k == 125 || k == 126) gagMsg = g_buf;   // v128
+    if (grijNaam[0]) { k = 136; snprintf(g_buf, sizeof g_buf, "%s gaat rijden! Goede reis!", grijNaam); grijNaam[0] = 0; }   // v138
+    if (k == 114 || k == 123 || k == 124 || k == 125 || k == 126 || k == 136) gagMsg = g_buf;   // v128
     if (k == 115 && plantDor) gagMsg = "Mijn plantje hangt... aai me eens?";
     if (k == 122) { snprintf(g_buf, sizeof g_buf, wxRegenOver <= 0 ? "Het regent! Paraplu op." : "Over %d min regen. Paraplu mee!", (int)wxRegenOver); gagMsg = g_buf; }
 
@@ -2097,6 +2121,13 @@ static void gagStep(float dt) {
     case 129: gdir(0, .2f); if (tt < 3) gagMsg = tt < 1 ? "Steen..." : tt < 2 ? "Papier..." : "Schaar! Tik links/midden/rechts";
       else if (g_keus >= 0 && g_r == 0) { g_r = 1 + random(3); int b = (int)g_r - 1, d = (g_keus - b + 3) % 3; gagMsg = d == 0 ? "Gelijkspel!" : d == 1 ? "Jij wint! Nog een keer?" : "Ik win! Haha!"; gagMood = d == 2 ? EXCITED : d == 1 ? STARTLED : CONTENT; if (gagT0 < t - 6) gagT0 = t - 6; }
       else if (g_keus < 0 && tt > 7) gagMsg = "Je tikte niet... dan win ik!"; break;
+    case 130: gdir(0, -1); eyeL = eyeR = 1.15f; fxNoBlink = true; break;   // v138
+    case 131: fdy = tt < .4f ? sinf(tt / .4f * 3.14f) * 9 : 0; gdir(0, .3f); break;
+    case 132: eyeL = eyeR = fmaxf(.05f, 1 - tt / 4); fxNoBlink = true; gdir(0, .4f); if (tt > 6.5f && !g_b) { g_b = true; slaapt = true; } break;
+    case 133: fdy = sinf(tt * 9) * 4; gdir(sinf(tt * 3) * .5f, -.4f); if ((int)(tt * 1.2f) != (int)g_nn) { g_nn = (int)(tt * 1.2f); playGeluid((int)g_nn % 2 ? GL_PLING : GL_DINGDONG); } if (tt > 8) gagMsg = "Tijd om op te staan, Ricardo!"; break;
+    case 134: { uint32_t ve = buddyPrefs.getUInt("voerE", 0); time_t tn = time(nullptr); bool honger = tn > 1700000000 && (!ve || (uint32_t)tn - ve > 172800UL); gdir(.6f, .5f); if (honger && !g_b) gagMood = WORRIED; } break;
+    case 135: gdir((fmodf(tt, 2) < 1 ? -1 : 1) * .7f, .5f); if (tt > 5 && !g_b) { g_b = true; gagMsg = "Zo, alles blinkt weer!"; playGeluid(GL_PLING); } break;
+    case 136: gdir(-1 + fminf(2, tt / 2.5f), 0); break;
     case 63: gdir(0, .5f); if (belPrik && !g_b) { g_b = true; gagMood = STARTLED; gagMsg = "PATS! Kauwgom op mijn hele gezicht!"; playGeluid(GL_SPLAT); burstAt(120, 184, 16); }
       if (tt > 3.8f && !g_b) { g_b = true; gagMood = STARTLED; gagMsg = "PLOF! Het zit op mijn neus..."; playGeluid(GL_OEPS); } break;
     case 32: g_fx = -30 + tt / 6.f * 300; gdir((g_fx - 120) / 110, -.9f); if (tt > 2.2f && tt < 3.8f) { gagMood = STARTLED; gagMsg = "Ze nemen me mee!"; fdy = -4; } else if (tt >= 3.8f) { gagMood = HAPPY; gagMsg = "Pfiew. Ze waren vriendelijk."; } break;
@@ -2310,6 +2341,20 @@ static void gagDraw() {
       if (g_nn == 1) { ellipseF(150, 150, 16, 8, 0xFD20); triF(166, 150, 176, 142, 176, 158, 0xFD20); circle(142, 148, 2, 0x0000); } } break;
     case 129: if (tt >= 3) { if (g_keus >= 0) spsTeken(g_keus, 60, 190, 0xC618); if (g_r) spsTeken((int)g_r - 1, 180, 190, 0xC618); showTekst("JIJ", 60, 216, 1, 0xBDF7); showTekst("IK", 180, 216, 1, 0xBDF7); }   // v128
       else { float b = fabsf(sinf(tt * 3.14f)) * 10; circle(60, 190 - b, 12, 0xFDB8); circle(180, 190 - b, 12, 0xFDB8); } break;
+    case 130: for (int i = 0; i < 3; i++) { float a = tt * 5 + i * 2.1f; star(120 + cosf(a) * 60, 40 + sinf(a) * 10, 4, 0xFFE0); } break;   // v138 sterretjes van schrik
+    case 131: if (tt < .8f) for (int i = 0; i < 6; i++) { float a = i * 1.047f, r = 70 + tt * 60; circle(120 + cosf(a) * r, 210 + sinf(a) * r * .2f, 4 * (1 - tt), 0x8410); } break;   // stofwolkjes
+    case 132: { circle(186, 52, 16, 0xFFE0); circle(194, 46, 14, BG); for (int i = 0; i < 5; i++) star(40 + i * 36, 30 + (i % 2) * 12, 3, 0xFFFF); roundRect(40, 196, 160, 22, 11, 0x210A); roundRect(40, 196, 50, 22, 11, 0x4A9F); showTekst("z", 150, 80 - fmodf(tt * 8, 20), 2, 0xBDF7); } break;   // maan, sterren, slaapzak
+    case 133: { float b = fabsf(sinf(tt * 9)) * 6; circle(120, 210, 16, 0xF800); circle(120, 210, 12, 0xFFFF); line(120, 210, 120, 201, 0x0000, 2); line(120, 210, 127, 210, 0x0000, 2); circle(104 - b, 194, 6, 0xFFE0); circle(136 + b, 194, 6, 0xFFE0);   // wekker die rinkelt
+      for (int i = 0; i < 3; i++) { float k = fmodf(tt * 1.5f + i * .33f, 1.f); showTekst("~", 150 + k * 40, 190 - k * 20, 1, 0xFFE0); } } break;
+    case 134: { uint32_t ve = buddyPrefs.getUInt("voerE", 0); time_t tn = time(nullptr); bool honger = tn > 1700000000 && (!ve || (uint32_t)tn - ve > 172800UL);   // aquarium
+      roundRect(140, 160, 80, 52, 8, 0x0218); frame->drawRoundRect(X(140), Y(160), S(80), S(52), S(8), 0x5DFF); roundRect(140, 204, 80, 8, 4, 0xC5E0);
+      float gx = 160 + fmodf(tt * 14, 40), gy = 186 + sinf(tt * 3) * 6; uint16_t gk = honger && !g_b ? 0xC618 : 0xF9A0; ellipseF(gx, gy, 9, 4, gk); triF(gx - 9, gy, gx - 15, gy - 5, gx - 15, gy + 5, gk); circle(gx + 5, gy - 1, 1.2f, 0x0000); line(gx + 8, gy - 2, gx + 14, gy - 8, gk, 1);
+      for (int i = 0; i < 3; i++) { float k = fmodf(tt * .6f + i * .33f, 1.f); circle(150 + i * 22, 204 - k * 40, 2, 0xBFFF); }
+      if (g_b) for (int i = 0; i < 5; i++) { float k = fminf(1, (tt - g_fx) * .8f); circle(170 + i * 6, 162 + k * 30 + i, 1.6f, 0xA2A0); } } break;
+    case 135: { float bx = 30 + fmodf(tt * 70, 180), by = 150; dikLijn(bx, by - 60, bx + 8, by, 3, 0x8200); triF(bx - 6, by, bx + 22, by, bx + 8, by + 22, 0xFE60);   // bezem + glinsters
+      for (int i = 0; i < 4; i++) { float a = tt * 4 + i * 1.5f; star(bx - 20 - i * 14, by + 10 + sinf(a) * 6, 3, 0xFFFF); } } break;
+    case 136: { float cx = -30 + tt * 60, cy = 200; roundRect(cx - 18, cy - 8, 36, 14, 5, 0x3D7F); roundRect(cx - 10, cy - 15, 20, 9, 4, 0x3D7F); circle(cx - 10, cy + 6, 4, 0x0000); circle(cx + 10, cy + 6, 4, 0x0000);   // autootje rijdt voorbij
+      for (int i = 1; i <= 3; i++) circle(cx - 18 - i * 8, cy + 2, 2.5f - i * .5f, 0x8410); } break;
     case 114: { float hx = 120 + g_zx * 96, hy = 120, w = sinf(tt * 10) * .5f; circle(hx, hy + 18, 12, 0xFDB8); for (int f = 0; f < 4; f++) { float a = -1.9f + f * .3f + w; roundRect(hx + cosf(a) * 14 - 2, hy + 18 + sinf(a) * 14 - 2, 5, 5, 2, 0xFDB8); dikLijn(hx, hy + 18, hx + cosf(a) * 18, hy + 18 + sinf(a) * 18, 4, 0xFDB8); } } break;   // v127 zwaaien naar de collega
     case 103: { float g = fminf(1, tt / 4.5f); circle(130, 196, 14, 0x8A22); circle(126, 192, 3, 0xC3A6); if (g > .25f) { circle(130, 172, 9, 0x8A22); circle(127, 170, 1.5f, 0x0000); circle(133, 170, 1.5f, 0x0000); } if (g > .5f) { dikLijn(118, 196, 104, 186, 2, 0xC618); dikLijn(142, 196, 156, 186, 2, 0xC618); } if (g > .75f) { dikLijn(124, 208, 118, 222, 2, 0xC618); dikLijn(136, 208, 142, 222, 2, 0xC618); } } break;
     case 63: { float r = tt < 3.8f && !belPrik ? 4 + tt * 9 : 0; if (r > 0) { circle(120 + faceOx * .5f, 184 + faceOy * .5f, r, 0xFB56); circle(114 + faceOx * .5f - r * .3f, 178 + faceOy * .5f - r * .3f, r * .25f, 0xFDFB); }
@@ -2508,7 +2553,8 @@ static void diepSlapen(const char *reden) {
   delay(300);
   rtc_gpio_pullup_en(GPIO_NUM_21);
   esp_sleep_enable_ext0_wakeup(GPIO_NUM_21, 0);
-  esp_sleep_enable_timer_wakeup((uint64_t)(wom ? 3 * 3600 : 15 * 60) * 1000000ULL);   // v121: veiligheidswekker: ook als de bewegingssensor niet meewerkt, wordt hij vanzelf weer wakker
+  { uint64_t sec = wom ? 3 * 3600 : 15 * 60; if (wekMin >= 0 && klokOk()) { int hh, mm; lokaleTijd(hh, mm); int nuM = hh * 60 + mm, tot = (wekMin - nuM + 1440) % 1440; if (tot > 1 && (uint64_t)(tot - 1) * 60 < sec) sec = (uint64_t)(tot - 1) * 60; }   // v138: op tijd wakker voor de wekker
+    esp_sleep_enable_timer_wakeup(sec * 1000000ULL); }   // v121: veiligheidswekker: ook als de bewegingssensor niet meewerkt, wordt hij vanzelf weer wakker
   esp_deep_sleep_start();
 }
 static void slaapStap() {
@@ -2772,6 +2818,7 @@ static void checkOta() {   // v68: alleen binnenhalen (op de achtergrond, ook ti
   logRegel("update: v%d -> v%d wordt op de achtergrond binnengehaald", FW_VERSIE, v);
   if (!(WiFi.status() == WL_CONNECTED && (uint32_t)WiFi.localIP() != 0) || (viaTelOk() && phoneFresh())) {   // v106: via de telefoon (alleen als de app open staat); v108: ook met wifi, want dat is onderweg vaak -1
     if (!phoneFresh()) { logRegel("update: open de app, dan haal ik hem via de telefoon"); return; }
+    if (!appZicht) { logRegel("update: zet de app even op het scherm, dan haal ik hem (op de achtergrond mislukt het vaak)"); return; }   // v138
     otaPct = 0; size_t fn = 0; bnIsOta = true; uint8_t *fb = bleHaal(FW_BASIS "firmware.bin", fn); bnIsOta = false; otaPct = -1;
     if (!fb || fn < 100000) { free(fb); logRegel("update via telefoon mislukt, later opnieuw"); return; }
     esp_ota_handle_t oh2; if (esp_ota_begin(doel, fn, &oh2) != ESP_OK) { free(fb); return; }
@@ -4314,7 +4361,7 @@ void handleTouch(){
    if (down && !lang && now - downMs < 600) {
      if (rtN) logRegel("tik (%.0f,%.0f) bovenin=%d venster=%d menu=%d spel=%d", lX, lY, (int)(lY < 90), (int)venster, (int)menuOpen, (int)(spel != 0)); if (0) logRegel("tik bovenin (%.0f,%.0f) venster=%d menu=%d spel=%d", lX, lY, (int)venster, (int)menuOpen, (int)(spel != 0));   // v109: zoeken waarom KAART niet reageert
      if (raketTot && (int32_t)(raketTot - now) > 0) { raketTot = 0; bleSend("RKT"); playGeluid(GL_PLING); logRegel("raket ontweken (tik op Buddy+)"); }   // v119
-     else if (gagAct >= 127 && gagAct <= 129 && !venster && !menuOpen && !spel && gagTik(lX, lY)) {}   // v128: speel-trucjes
+     else if (((gagAct >= 127 && gagAct <= 129) || gagAct == 134) && !venster && !menuOpen && !spel && gagTik(lX, lY)) {}   // v128: speel-trucjes
      else if (venster == 1 && fabsf(lX - dX) > 45.0f && fabsf(lY - dY) < 60.0f) { infoBlad = !infoBlad; vensterTot = now + 30000; playGeluid(GL_PLING); }   // v111: vegen
      else if (venster == 1 && infoBlad && lY > 58.0f && lY < 94.0f) { vensterTot = now + 30000; hartjesAan = !hartjesAan; buddyPrefs.putBool("hart", hartjesAan); bleSend(hartjesAan ? "HART:1" : "HART:0");
          if (hartjesAan) { aaiTot = now + 2500; playGeluid(GL_GIECHEL); } else playGeluid(GL_PLING); logRegel("hartjes %s (op Buddy+)", hartjesAan ? "aan" : "uit"); }
@@ -4340,7 +4387,8 @@ void handleTouch(){
      else if (gagAct != 1 && lY > 60 && lY < 150 && (fabsf(lX - (73 + faceOx)) < 32 || fabsf(lX - (167 + faceOx)) < 32)) {   // v48: in zijn oog (v89: zo groot als het hele oog)
        auKant = lX > 120 ? 1 : 0; startGag(47); playGeluid(GL_OEPS); }
      else if (gagAct != 1 && lY > 132 && lY < 172 && (lX < 72 || lX > 168)) { startGag(48); playGeluid(GL_GIECHEL); aaiTot = now + 2000; }   // op zijn wang
-     else if ([&]() { static uint32_t tk[3] = {0}; tk[0] = tk[1]; tk[1] = tk[2]; tk[2] = now; return tk[0] && now - tk[0] < 1300; }() && gagAct != 1 && robotModus) { startGag(50); playGeluid(GL_HOI); }   // v49: 3x snel tikken = kiekeboe
+     else if ([&]() { static uint32_t tk[3] = {0}; tk[0] = tk[1]; tk[1] = tk[2]; tk[2] = now; return tk[0] && now - tk[0] < 1300; }() && gagAct != 1 && robotModus) { if (klokOk()) { int hh, mm; lokaleTijd(hh, mm); if (hh >= 21 || hh < 5) { startGag(132); playGeluid(GL_PLING); down = false; lang = false; return; } }   // v138: 's avonds 3x tikken = welterusten
+       startGag(50); playGeluid(GL_HOI); }   // v49: 3x snel tikken = kiekeboe
      else if ([&]() { static uint32_t vt = 0; bool d = vt && now - vt < 380; vt = d ? 0 : now; return d; }() && gagAct < 0) { startGag(7); gagMsg = "*knipoog*"; playGeluid(GL_GIECHEL); }   // v123: dubbel tikken = knipoog
      else { aaiTot = now + 2200; idleMoodUntilMs = now + 2200;    // op zijn gezicht tikken = aaien
        if (ntpOk()) { static uint32_t aaiOpslT = 0; if (!aaiOpslT || now - aaiOpslT > 600000UL) { aaiOpslT = now; buddyPrefs.putUInt("aaiE", (uint32_t)time(nullptr)); } }   // v86
@@ -4460,7 +4508,7 @@ void setup(){
  if (esp_reset_reason() == ESP_RST_PANIC && rtcSpoor[0] == 0xB0DD1E5) logRegel("crash-spoor: laatste gag %ld, show %ld, geluid %ld, spel %ld, na %lu s aan", (long)rtcSpoor[1] - 1, (long)rtcSpoor[2], (long)rtcSpoor[3], (long)rtcSpoor[4], (unsigned long)rtcSpoor[5]);   // v97
  memset(rtcSpoor, 0, sizeof rtcSpoor); rtcSpoor[0] = 0xB0DD1E5;
  setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); tzset();   // v42: Nederlandse tijd, ook zonder wifi
- randStijl = buddyPrefs.getUChar("rand", 0); hoedStand = buddyPrefs.getUChar("hoed", 1); persLaad(); groetVanaf = millis() + 2500; nextGagT = 20; vliegTotaal = buddyPrefs.getUShort("vlieg", 0); energie = buddyPrefs.getUChar("energie", 100);
+ randStijl = buddyPrefs.getUChar("rand", 0); wekMin = buddyPrefs.getInt("wek", -1); hoedStand = buddyPrefs.getUChar("hoed", 1); persLaad(); groetVanaf = millis() + 2500; nextGagT = 20; vliegTotaal = buddyPrefs.getUShort("vlieg", 0); energie = buddyPrefs.getUChar("energie", 100);
  if (wakkerDoorBeweging) logRegel("wakker geworden door beweging (instappen?)");
  nextBlink=2;nextGaze=.5f;Serial.println("Buddy: koppelcode, navigatie, matrixborden, weer, oor | files/werk/groep zonder telefoon, zwaaien | outfits, instellen vanuit de app | uit/aan met de auto | wifi, eigen limieten, trajecten, updates | logboek | grote cijfers, klok, slapen, nachtstand | 28 animaties, 0-100 vlag, ritjes, G-meter | menu, meehangen, telefoon-koppeling | GPS-transactie in een keer | dubbele framebuffer (tekenen en versturen tegelijk) + LC76G via I2C zonder resetpuls + I2C-scan");
 }
@@ -4493,9 +4541,9 @@ void loop(){
    if (millis() - logStatusMs > 60000) {
      logStatusMs = millis(); int hh = -1, mm = 0; if (klokOk()) lokaleTijd(hh, mm);
      bool ok; float v = spdNow(&ok);
-     logRegel("status | klok %02d:%02d | gps %s sat=%d zicht=%d nmea=%lu/%lu | %.0f km/u | tel %s %.0fdBm | heap %u | licht %d | fps %.0f teken %.1fms stuur %.1fms%s",
+     logRegel("status | klok %02d:%02d | gps %s sat=%d zicht=%d nmea=%lu/%lu | %.0f km/u | tel %s %.0fdBm | heap %u | licht %d | fps %.0f teken %.1fms (gezicht/kaart %.1f rand %.1f rest %.1f) stuur %.1fms%s",
        hh, mm, fixNu ? (posVanTel ? "TEL" : "FIX") : "zoekt", (int)gpsSatellites, (int)gpsInZicht, (unsigned long)nmeaOk, (unsigned long)nmeaBad, v,
-       bleConnected ? (telVer ? "ver" : phoneFresh() ? "data" : "stil") : "nee", telRssiGem, (unsigned)ESP.getFreeHeap(), (int)huidigLicht, laatsteFps, laatsteDrawMs, laatsteFlushMs, slaapt ? " | SLAAPT" : "");
+       bleConnected ? (telVer ? "ver" : phoneFresh() ? "data" : "stil") : "nee", telRssiGem, (unsigned)ESP.getFreeHeap(), (int)huidigLicht, laatsteFps, laatsteDrawMs, tekFace, tekRand, tekRest, laatsteFlushMs, slaapt ? " | SLAAPT" : "");
    }
    if (Serial.available()) {
      static char cmd[16]; static uint8_t cl = 0; char c = Serial.read();
@@ -4524,8 +4572,12 @@ void loop(){
  lastRenderUs=nowUs; t+=dt;
  { static uint32_t volT = 0; if (millis() - volT > 8000) { volT = millis(); drawnBox[0] = drawnBox[1] = prevBox = {0, 0, LCD_WIDTH - 1, LCD_HEIGHT - 1}; } }  // v28: af en toe alles wissen en opnieuw versturen
  { // v47: robotmodus: 20 s stilstaan (en geen trajectcontrole/update) -> mini-robotje; zodra je rijdt is alles terug
-   static uint32_t stilSinds = 0; float vr = spdNow(); uint32_t nu = millis();
-   if (vr < 1.5f) { if (!stilSinds) stilSinds = nu; } else stilSinds = 0;
+   static uint32_t stilSinds = 0, rijSinds = 0; bool vok; float vr = spdNow(&vok); uint32_t nu = millis();
+   if (!vok) vr = 0;   // v137: geen GPS (binnen) = stilstaan
+   // v137: binnen springt de GPS-snelheid soms naar 2-6 km/u. Robotmodus gaat pas uit als je echt rijdt: 3 s boven 8 km/u (of meteen boven 20)
+   if (vr > 8) { if (!rijSinds) rijSinds = nu; } else rijSinds = 0;
+   bool rijdt = vr > 20 || (rijSinds && nu - rijSinds > 3000);
+   if (robotModus ? !rijdt : vr < 3.f) { if (!stilSinds) stilSinds = nu; } else stilSinds = 0;
    bool r = stilSinds && nu - stilSinds > 20000 && !trajActief && otaPct < 0;
    if (r != robotModus) { robotModus = r; drawnBox[0] = drawnBox[1] = prevBox = {0, 0, LCD_WIDTH - 1, LCD_HEIGHT - 1}; if (r && gagAct < 0 && nextGagT > t + 10) nextGagT = t + 8; }
    telRssiStap();
@@ -4559,7 +4611,12 @@ void loop(){
  if (menuOpen && (int32_t)(menuTot - millis()) < 0) menuOpen = false;
  updateMood(dt); updateParticles(dt);
  uint32_t drawStartUs=micros();
- drawFace(); drawRand(kaartNu()); tekenRaket(); tekenXp(); { bool kn = kaartNu(); if (!kn && !((int32_t)(showTot - millis()) > 0) && !((int32_t)(meterTot - millis()) > 0)) drawKaartKnop(); }   // v84; v110: KAART-knop bovenop
+ { uint32_t a0 = micros(); drawFace(); uint32_t a1 = micros(); drawRand(kaartNu()); uint32_t a2 = micros(); tekFace += ((a1 - a0) / 1000.f - tekFace) * .05f; tekRand += ((a2 - a1) / 1000.f - tekRand) * .05f; }   // v138: meten wat zwaar is
+ { uint32_t a3 = micros(); tekenRaket(); tekenXp(); { bool kn = kaartNu(); if (!kn && !((int32_t)(showTot - millis()) > 0) && !((int32_t)(meterTot - millis()) > 0)) drawKaartKnop(); } tekRest += ((micros() - a3) / 1000.f - tekRest) * .05f; }   // v84;
+ if (robotModus && parkLat != 0 && gpsFix && !posVanTel && !menuOpen && !venster && !kaartNu()) { float d = cameraDistanceM(gpsLat, gpsLon, parkLat, parkLon);   // v138: auto kwijt? pijltje + afstand naar de parkeerplek
+   if (d > 40 && d < 5000) { char pt[16]; if (d < 1000) snprintf(pt, sizeof pt, "AUTO %dm", ((int)d / 10) * 10); else snprintf(pt, sizeof pt, "AUTO %.1fkm", d / 1000); float k = (X(200) - X(80)) / 120.f, w = strlen(pt) * 6 / k + 26;
+     boxAdd(120 - w / 2 - 2, 214, 120 + w / 2 + 2, 232); roundRect(120 - w / 2, 216, w, 14, 7, 0x0000); frame->setTextColor(0xFFFF); frame->setTextSize(1); frame->setCursor(X(126) - strlen(pt) * 3, Y(219)); frame->print(pt);
+     float br = atan2f((parkLon - gpsLon) * cosf(gpsLat * .0174533f), parkLat - gpsLat) - (spdNow() > 2 ? gpsKoers * .0174533f : 0), ax = 120 - w / 2 + 9, ay = 223; triF(ax + sinf(br) * 5, ay - cosf(br) * 5, ax + sinf(br + 2.5f) * 4, ay - cosf(br + 2.5f) * 4, ax + sinf(br - 2.5f) * 4, ay - cosf(br - 2.5f) * 4, 0x07E0); } } v110: KAART-knop bovenop
  if (toonFps) { char fb[12]; snprintf(fb, sizeof fb, "%.0f fps", laatsteFps); boxAdd(92, 4, 148, 18); roundRect(94, 5, 52, 12, 6, 0x0000); frame->setTextColor(laatsteFps >= 45 ? 0x07E0 : laatsteFps >= 30 ? 0xFFE0 : 0xF800); frame->setTextSize(1); frame->setCursor(X(120) - strlen(fb) * 3, Y(7)); frame->print(fb); }   // v136
  uint32_t drawDoneUs=micros();
  flushDirty();
